@@ -138,6 +138,8 @@ pub struct PaginationView {
 pub struct AllAppsButtonView {
     pub rect: Rect,
     pub label: String,
+    /// Measured label width in DIPs at `ALL_APPS_FONT_SIZE` Medium.
+    pub label_w: f32,
     pub hovered: bool,
     pub pressed: bool,
 }

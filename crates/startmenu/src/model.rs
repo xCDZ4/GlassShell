@@ -42,6 +42,12 @@ const SCROLLBAR_W: f32 = 6.0;
 const SCROLLBAR_RESERVE: f32 = 12.0;
 pub const MAX_PAGER_DOTS: usize = 7;
 const ALL_APPS_BTN_H: f32 = 22.0;
+pub const ALL_APPS_FONT_SIZE: f32 = 12.5;
+pub const ALL_APPS_CHEVRON_SIZE: f32 = 12.0;
+/// Horizontal extent reserved for the vector chevron inside the measured content group.
+pub const ALL_APPS_CHEVRON_W: f32 = 6.0;
+pub const ALL_APPS_GAP: f32 = 4.0;
+pub const ALL_APPS_SIDE_PAD: f32 = 10.0;
 const PAGER_TEXT_W: f32 = 96.0;
 const PAGER_ARROW_W: f32 = 22.0;
 const PAGER_INNER_GAP: f32 = 8.0;
@@ -215,8 +221,9 @@ pub struct LayoutInput {
     pub toast_text: Option<String>,
     /// Vertical scroll offset (DIPs) applied to grid tiles, tabs and tab body.
     pub scroll_y: f32,
-    /// Character count of the localized "All apps" button label so its hover rect fits the text.
-    pub all_apps_label_chars: usize,
+    /// Measured width in DIPs of the localized "All apps" label at
+    /// [`ALL_APPS_FONT_SIZE`] Medium, so the hover pill stays symmetric around label + chevron.
+    pub all_apps_label_w: f32,
     /// Window size in DIPs; non-positive/non-finite values fall back to [`WIN_W`]/[`WIN_H`].
     pub window_w: f32,
     pub window_h: f32,
@@ -255,9 +262,10 @@ pub struct StartMenuLayout {
     pub toast: Option<Rect>,
 }
 
-/// Width of the "All apps" button on the heading line, sized to its label + chevron + padding.
-pub fn all_apps_button_width(label_chars: usize) -> f32 {
-    (label_chars as f32 * 6.9 + 14.0 + 4.0 + 16.0).clamp(80.0, 280.0)
+/// Width of the "All apps" button on the heading line: measured label + chevron + equal padding.
+pub fn all_apps_button_width(label_w: f32) -> f32 {
+    (label_w.max(0.0) + ALL_APPS_GAP + ALL_APPS_CHEVRON_W + ALL_APPS_SIDE_PAD * 2.0)
+        .clamp(80.0, 280.0)
 }
 
 /// Group tab width: identical for active and inactive tabs so switching tabs never shifts siblings.
@@ -314,7 +322,7 @@ pub fn compute_layout(inp: &LayoutInput) -> StartMenuLayout {
     let grid_inner_w = (content_w - SCROLLBAR_RESERVE).max(0.0);
     let grid_tiles_w = (grid_inner_w - TAB_BODY_PAD_X * 2.0).max(0.0);
     let all_apps_right = content_x + TAB_BODY_PAD_X + grid_tiles_w;
-    let all_apps_w = all_apps_button_width(inp.all_apps_label_chars);
+    let all_apps_w = all_apps_button_width(inp.all_apps_label_w);
     let all_apps_btn = Rect::xywh(
         all_apps_right - all_apps_w,
         search.bottom + 22.0 + 10.0 - ALL_APPS_BTN_H * 0.5,
@@ -946,18 +954,22 @@ mod tests {
     }
 
     #[test]
-    fn all_apps_button_width_follows_label_and_never_overlaps_heading() {
+    fn all_apps_button_width_tracks_measured_label_and_never_overlaps_heading() {
         let mut inp = base_input();
         inp.list_len = 3;
-        inp.all_apps_label_chars = 22; // e.g. "Todas las aplicaciones"
+        inp.all_apps_label_w = 138.0; // measured e.g. "Todas las aplicaciones"
         let wide = compute_layout(&inp);
-        assert!((wide.all_apps_btn.width() - (22.0 * 6.9 + 34.0)).abs() < 0.01);
-        inp.all_apps_label_chars = 8; // "All apps"
+        let expected = 138.0 + ALL_APPS_GAP + ALL_APPS_CHEVRON_W + ALL_APPS_SIDE_PAD * 2.0;
+        assert!((wide.all_apps_btn.width() - expected).abs() < 0.01);
+        inp.all_apps_label_w = 46.0; // measured "All apps"
         let narrow = compute_layout(&inp);
+        // Below the 80 DIP floor the slack is split symmetrically by the renderer.
+        assert!((narrow.all_apps_btn.width() - 80.0).abs() < 0.01);
         assert!(narrow.all_apps_btn.width() < wide.all_apps_btn.width());
         assert!((narrow.all_apps_btn.right - wide.all_apps_btn.right).abs() < 0.01);
         assert!(narrow.heading.right < narrow.all_apps_btn.left);
         assert!((narrow.all_apps_btn.right - narrow.tiles[2].rect.right).abs() < 0.01);
+        assert_eq!(all_apps_button_width(1000.0), 280.0);
     }
 
     #[test]

@@ -10,7 +10,9 @@
 mod avatar;
 mod icons;
 
-use crate::model::{PowerAction, Rect};
+use crate::model::{
+    PowerAction, Rect, ALL_APPS_CHEVRON_SIZE, ALL_APPS_CHEVRON_W, ALL_APPS_FONT_SIZE, ALL_APPS_GAP,
+};
 use crate::view::*;
 use glass_gfx::{
     color_with_alpha, draw_glass_surface, draw_specular_rim, draw_taskbar_glass,
@@ -972,28 +974,49 @@ unsafe fn draw_all_apps_btn(
             0.82
         };
         let txt_c = color_with_alpha(tokens.text, a * alpha);
-        // Chevron on the right, right-aligned label next to it (reads smaller than the heading).
-        let _ = draw_vec_chevron_right(
-            surface,
-            btn.rect.right - 12.0,
-            btn.rect.center_y(),
-            12.0,
-            color_with_alpha(tokens.text, a * alpha),
-        );
-        let tr = Rect::new(
-            btn.rect.left,
-            btn.rect.top,
-            btn.rect.right - 20.0,
-            btn.rect.bottom,
-        );
+        // Center the measured label+chevron group inside the (possibly clamped)
+        // rect so the hover pill stays symmetric around the content.
+        let content_w = btn.label_w.max(0.0) + ALL_APPS_GAP + ALL_APPS_CHEVRON_W;
+        let group_left = btn.rect.center_x() - content_w * 0.5;
+        let (label_left, label_right) = if rtl {
+            (
+                group_left + ALL_APPS_CHEVRON_W + ALL_APPS_GAP,
+                group_left + ALL_APPS_CHEVRON_W + ALL_APPS_GAP + btn.label_w,
+            )
+        } else {
+            (group_left, group_left + btn.label_w)
+        };
+        let chevron_cx = if rtl {
+            group_left + ALL_APPS_CHEVRON_W * 0.5
+        } else {
+            group_left + btn.label_w + ALL_APPS_GAP + ALL_APPS_CHEVRON_W * 0.5
+        };
+        let _ = if rtl {
+            draw_vec_chevron_left(
+                surface,
+                chevron_cx,
+                btn.rect.center_y(),
+                ALL_APPS_CHEVRON_SIZE,
+                color_with_alpha(tokens.text, a * alpha),
+            )
+        } else {
+            draw_vec_chevron_right(
+                surface,
+                chevron_cx,
+                btn.rect.center_y(),
+                ALL_APPS_CHEVRON_SIZE,
+                color_with_alpha(tokens.text, a * alpha),
+            )
+        };
+        let tr = Rect::new(label_left, btn.rect.top, label_right, btn.rect.bottom);
         draw_text(
             surface,
             &btn.label,
             tr,
-            12.5,
+            ALL_APPS_FONT_SIZE,
             FontWeight::Medium,
             txt_c,
-            TextAlign::Trailing,
+            TextAlign::Center,
             rtl,
         );
     }

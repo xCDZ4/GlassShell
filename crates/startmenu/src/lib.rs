@@ -15,8 +15,8 @@ use glass_core::{
 };
 use glass_gfx::{
     force_foreground_window, monitor_from_cursor, show_glass_popover_themed_rtl,
-    was_recently_dismissed_outside, ActiveModalGuard, DesignTokens, GfxSurface,
-    GlassBackdropWindow, IconBitmap, PopoverAnchor, PopoverEntry, TaskbarBlurBackdrop,
+    was_recently_dismissed_outside, ActiveModalGuard, DesignTokens, FontWeight, GfxSurface,
+    GlassBackdropWindow, IconBitmap, PopoverAnchor, PopoverEntry, TaskbarBlurBackdrop, TextAlign,
 };
 use glass_win_shell::{
     current_user_account_picture, extract_icon_for_app, get_cached_installed_apps_with_rev,
@@ -296,6 +296,7 @@ struct StartMenuState {
     size_locked: bool,
     resize_drag: Option<ResizeDrag>,
     resized: bool,
+    all_apps_label_w: f32,
     lang: UiLang,
     dpi: f32,
     avatar_photo: Option<IconBitmap>,
@@ -761,7 +762,7 @@ impl StartMenuState {
             group_names,
             group_app_counts: group_counts,
             active_group,
-            all_apps_label_chars: self.lang.t("sm.all_apps").chars().count(),
+            all_apps_label_w: self.all_apps_label_w,
             power_menu_open: self.power_menu_open,
             toast_text: self.toast.as_ref().map(|(t, _)| t.clone()),
             scroll_y: self.scroll_y.max(0.0),
@@ -1958,6 +1959,7 @@ impl StartMenuState {
         let all_apps_btn = AllAppsButtonView {
             rect: l.all_apps_btn,
             label: lang.t("sm.all_apps").to_string(),
+            label_w: self.all_apps_label_w,
             hovered: self.hover == Hit::Quick(QuickLinkKind::AllApps),
             pressed: self.pressed == Some(Hit::Quick(QuickLinkKind::AllApps)),
         };
@@ -2117,6 +2119,26 @@ fn current_user_display_name() -> String {
         .map(|s| sanitize_start_menu_name(&s, 32))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "User".to_string())
+}
+
+/// Measured width (DIPs) of the localized "All apps" label at the button font.
+fn measure_all_apps_label_w(surface: &GfxSurface, lang: UiLang) -> f32 {
+    let text = lang.t("sm.all_apps");
+    let fallback = text.chars().count() as f32 * 7.2;
+    let width = surface
+        .create_font_ex(
+            ALL_APPS_FONT_SIZE,
+            FontWeight::Medium,
+            TextAlign::Leading,
+            lang.is_rtl(),
+        )
+        .map(|font| surface.measure_text_width(text, &font))
+        .unwrap_or(fallback);
+    if width.is_finite() && width > 0.0 {
+        width
+    } else {
+        fallback
+    }
 }
 
 fn edge_cursor(edge: ResizeEdge) -> PCWSTR {
@@ -2799,6 +2821,7 @@ pub fn show_start_menu_themed(
             open_spring.snap(1.0);
         }
 
+        let all_apps_label_w = measure_all_apps_label_w(&surface, lang);
         let st = StartMenuState {
             hwnd,
             surface,
@@ -2813,6 +2836,7 @@ pub fn show_start_menu_themed(
             size_locked: start_menu.size_locked,
             resize_drag: None,
             resized: false,
+            all_apps_label_w,
             lang,
             dpi,
             avatar_photo,

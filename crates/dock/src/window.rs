@@ -4102,6 +4102,22 @@ impl DockController {
         })
     }
 
+    /// Topmost companion HWND to insert the Start Menu below, keeping the Dock pair above it.
+    pub fn start_menu_below_hwnd(&self) -> HWND {
+        HOST.with(|c| {
+            if let Ok(guard) = c.try_borrow() {
+                if let Some(host) = guard.as_ref() {
+                    let bd = host.backdrop_hwnd;
+                    if !bd.0.is_null() && unsafe { IsWindow(bd) }.as_bool() {
+                        return bd;
+                    }
+                    return host.dock_hwnd;
+                }
+            }
+            self.backdrop_hwnd
+        })
+    }
+
     pub fn set_start_menu_open(&self, open: bool) {
         HOST.with(|c| {
             if let Ok(mut guard) = c.try_borrow_mut() {

@@ -1772,11 +1772,13 @@ fn main() {
                                     },
                                 );
                                 dock.set_start_menu_open(true);
+                                let below = dock.start_menu_below_hwnd();
                                 let res = show_start_menu_themed(
                                     &theme,
                                     &config.start_menu,
                                     lang,
                                     anchor,
+                                    Some(below),
                                 );
                                 if let Some((w, h)) = res.card_size {
                                     config.start_menu.width = w;

@@ -45,11 +45,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IsWindow, KillTimer, LoadCursorW, PeekMessageW, PostMessageW, PostQuitMessage,
     RegisterClassExW, SetCursor, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, WaitMessage,
     HMENU, HTCLIENT, HWND_TOPMOST, IDC_ARROW, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE,
-    MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_APP,
-    WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN,
-    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_QUIT,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOW, WA_INACTIVE,
+    WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_NCHITTEST, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER,
+    WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 const WM_APP_SM_ICON_READY: u32 = WM_APP + 161;
@@ -2222,8 +2222,15 @@ unsafe extern "system" fn sm_wnd_proc(
                 });
                 if let Some(u) = resize_update {
                     unsafe {
-                        let _ =
-                            SetWindowPos(hwnd, HWND_TOPMOST, u.x, u.y, u.w, u.h, SWP_NOACTIVATE);
+                        let _ = SetWindowPos(
+                            hwnd,
+                            HWND_TOPMOST,
+                            u.x,
+                            u.y,
+                            u.w,
+                            u.h,
+                            SWP_NOACTIVATE | SWP_NOZORDER,
+                        );
                     }
                     SM.with(|c| {
                         if let Ok(mut g) = c.try_borrow_mut() {
@@ -2658,6 +2665,7 @@ pub fn show_start_menu_themed(
     start_menu: &StartMenuConfig,
     lang: UiLang,
     anchor: Option<StartMenuAnchor>,
+    below_hwnd: Option<HWND>,
 ) -> StartMenuResult {
     let empty = StartMenuResult {
         outcome: StartMenuOutcome::None,
@@ -2901,7 +2909,7 @@ pub fn show_start_menu_themed(
         force_foreground_window(hwnd);
         let _ = SetWindowPos(
             hwnd,
-            HWND_TOPMOST,
+            below_hwnd.unwrap_or(HWND_TOPMOST),
             x_px,
             y_px,
             w_px,
@@ -2911,6 +2919,8 @@ pub fn show_start_menu_themed(
         SM.with(|c| {
             if let Ok(mut g) = c.try_borrow_mut() {
                 if let Some(st) = g.as_mut() {
+                    // Re-insert backdrops below the now z-ordered Start Menu window.
+                    st.sync_backdrops_at(x_px, y_px);
                     st.last_frame = Instant::now();
                 }
             }

@@ -51,8 +51,6 @@ pub struct TileView<'a> {
     pub fallback_letter: String,
     /// 0..=5 palette index for the generated fallback gradient (deterministic per app name).
     pub fallback_palette: u8,
-    /// App is pinned to the Start Menu (renderer may show a subtle pin marker).
-    pub pinned: bool,
     pub hovered: bool,
     pub pressed: bool,
 }

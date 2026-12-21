@@ -384,20 +384,6 @@ unsafe fn draw_tile(
                             alpha,
                         );
                     }
-                    // Discrete pin marker for pinned apps (top-right corner, clear of icon/label).
-                    if tile.pinned {
-                        let pin_c = color_with_alpha(
-                            tokens.text,
-                            if tile.hovered { 0.8 } else { 0.5 } * alpha,
-                        );
-                        icons::draw_vec_pin(
-                            surface,
-                            tile.rect.right - 8.5,
-                            tile.rect.top + 8.5,
-                            10.5,
-                            pin_c,
-                        );
-                    }
                     draw_text_centered(
                         surface,
                         &tile.label,

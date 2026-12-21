@@ -6,8 +6,8 @@ use crate::view::TileKind;
 use windows::core::Result;
 use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW,
-    D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_F,
+    D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED,
+    D2D1_FIGURE_END_OPEN, D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_F,
 };
 use windows::Win32::Graphics::Direct2D::{
     ID2D1GeometrySink, ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_ARC_SEGMENT,
@@ -26,7 +26,6 @@ const QL_KEY_RIDGE: u64 = 0x534D_1104;
 const QL_KEY_FOLDER: u64 = 0x534D_1105;
 const QL_KEY_USERFOLDER: u64 = 0x534D_1106;
 const QL_KEY_SHIELD: u64 = 0x534D_1107;
-const PIN_KEY_BODY: u64 = 0x534D_1108;
 const QL_KEY_MUSIC: u64 = 0x534D_1109;
 
 fn rgb(r: f32, g: f32, b: f32, a: f32) -> D2D1_COLOR_F {
@@ -735,52 +734,4 @@ fn folder_outline(sink: &ID2D1GeometrySink) -> Result<()> {
         sink.EndFigure(D2D1_FIGURE_END_CLOSED);
     }
     Ok(())
-}
-
-/// Discrete pushpin marker for pinned tiles: filled head dot + tapered kite body.
-/// Body drawn in unit space under a translate/scale transform (stable geometry cache key).
-pub unsafe fn draw_vec_pin(surface: &GfxSurface, cx: f32, cy: f32, size: f32, color: D2D1_COLOR_F) {
-    let Ok(brush) = surface.get_or_create_brush(color) else {
-        return;
-    };
-    unsafe {
-        let ctx = &surface.d2d_ctx;
-        ctx.FillEllipse(
-            &D2D1_ELLIPSE {
-                point: D2D_POINT_2F {
-                    x: cx,
-                    y: cy - size * 0.10,
-                },
-                radiusX: size * 0.17,
-                radiusY: size * 0.17,
-            },
-            &brush,
-        );
-        if let Ok(geom) = surface.get_or_create_path_geometry(PIN_KEY_BODY, |sink| {
-            sink.BeginFigure(D2D_POINT_2F { x: 0.0, y: -0.28 }, D2D1_FIGURE_BEGIN_FILLED);
-            sink.AddLines(&[
-                D2D_POINT_2F { x: 0.15, y: -0.05 },
-                D2D_POINT_2F { x: 0.03, y: 0.20 },
-                D2D_POINT_2F { x: 0.0, y: 0.42 },
-                D2D_POINT_2F { x: -0.03, y: 0.20 },
-                D2D_POINT_2F { x: -0.15, y: -0.05 },
-            ]);
-            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-            Ok(())
-        }) {
-            let mut prev = Matrix3x2::identity();
-            ctx.GetTransform(&mut prev);
-            let local = Matrix3x2 {
-                M11: size,
-                M12: 0.0,
-                M21: 0.0,
-                M22: size,
-                M31: cx,
-                M32: cy,
-            };
-            ctx.SetTransform(&(local * prev));
-            ctx.FillGeometry(&geom, &brush, None);
-            ctx.SetTransform(&prev);
-        }
-    }
 }

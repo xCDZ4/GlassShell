@@ -1550,7 +1550,6 @@ impl StartMenuState {
         launch_path: &str,
         hit: Hit,
         custom_badge: bool,
-        pinned: bool,
     ) -> TileView<'a> {
         let is_custom = custom_badge || launch_path.is_empty();
         let icon = if is_custom {
@@ -1576,7 +1575,6 @@ impl StartMenuState {
             icon,
             fallback_letter,
             fallback_palette: palette_index(launch_path),
-            pinned: !is_custom && pinned,
             hovered: self.hover == hit,
             pressed: self.pressed == Some(hit),
         }
@@ -1598,7 +1596,6 @@ impl StartMenuState {
                     &app.launch_path,
                     Hit::TileMain(g.item_index),
                     false,
-                    self.prefs.is_pinned(&app.launch_path),
                 ))
             })
             .collect();
@@ -1626,7 +1623,6 @@ impl StartMenuState {
                         &app.launch_path,
                         Hit::TabTile(g.item_index),
                         app.launch_path.is_empty(),
-                        self.prefs.is_pinned(&app.launch_path),
                     ))
                 })
                 .collect();

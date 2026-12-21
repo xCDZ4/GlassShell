@@ -30,11 +30,12 @@ use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE,
 };
 use windows::Win32::Graphics::Gdi::{
-    ChangeDisplaySettingsExW, EnumDisplaySettingsW, GetSysColor, MonitorFromPoint,
+    ChangeDisplaySettingsExW, EnumDisplaySettingsW, GetMonitorInfoW, GetSysColor, MonitorFromPoint,
     CDS_UPDATEREGISTRY, COLOR_BTNFACE, COLOR_BTNTEXT, COLOR_GRAYTEXT, COLOR_HIGHLIGHT,
     COLOR_HIGHLIGHTTEXT, COLOR_HOTLIGHT, COLOR_WINDOW, COLOR_WINDOWTEXT, DEVMODEW,
     DISP_CHANGE_SUCCESSFUL, DM_BITSPERPEL, DM_DISPLAYFREQUENCY, DM_PELSHEIGHT, DM_PELSWIDTH,
-    ENUM_CURRENT_SETTINGS, ENUM_DISPLAY_SETTINGS_MODE, MONITOR_DEFAULTTOPRIMARY, SYS_COLOR_INDEX,
+    ENUM_CURRENT_SETTINGS, ENUM_DISPLAY_SETTINGS_MODE, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+    SYS_COLOR_INDEX,
 };
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
@@ -1596,6 +1597,52 @@ pub fn normalize_refresh_rates(raw: &[u32], active_hz: u32) -> Vec<u32> {
             && active_hz != hz)
     });
     rates
+}
+
+/// Maximum usable TopBar width (DIP) for the current primary monitor.
+pub fn topbar_monitor_max_width_dip() -> f32 {
+    unsafe {
+        let hmon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let mut dpi_x = 0u32;
+        let mut dpi_y = 0u32;
+        let dpi = if !hmon.is_invalid()
+            && GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y).is_ok()
+            && dpi_x > 0
+        {
+            dpi_x
+        } else {
+            GetDpiForSystem().max(96)
+        };
+        let dpi_f = dpi.max(96) as f32;
+        let mut dm = DEVMODEW {
+            dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+            ..Default::default()
+        };
+        let mut width_px =
+            if EnumDisplaySettingsW(PCWSTR::null(), ENUM_CURRENT_SETTINGS, &mut dm).as_bool() {
+                dm.dmPelsWidth
+            } else {
+                0
+            };
+        if width_px == 0 && !hmon.is_invalid() {
+            let mut mi = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if GetMonitorInfoW(hmon, &mut mi).as_bool() {
+                width_px = (mi.rcMonitor.right - mi.rcMonitor.left).max(0) as u32;
+            }
+        }
+        let dip = width_px as f32 * 96.0 / dpi_f;
+        if dip.is_finite() && dip > 0.0 {
+            dip.clamp(
+                glass_core::TOPBAR_USABLE_WIDTH_MIN,
+                glass_core::TOPBAR_USABLE_WIDTH_MAX,
+            )
+        } else {
+            glass_core::TOPBAR_USABLE_WIDTH_DEFAULT
+        }
+    }
 }
 
 /// Queries primary display resolution, refresh rate (Hz), DPI scaling %, and supported refresh rates.

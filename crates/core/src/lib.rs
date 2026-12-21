@@ -28,14 +28,16 @@ pub use cache::BoundedLruCache;
 pub use calc::{eval_calc_input, eval_math_expression, format_calc_number};
 pub use coalesce::{should_allow_event, EventThrottle, LatestValueWorker};
 pub use config::{
-    resolve_dock_monitor_index, resolve_topbar_primary_index, topbar_uses_secondary_monitors,
-    AnimationConfig, AppConfig, BackupConfig, BatteryConfig, BatteryDisplayMode, ConfigChangeSet,
-    ControlCenterAppTile, ControlCenterConfig, CornerPreset, DockConfig, DockMonitorMode,
-    GeneralConfig, LogLevel, MediaConfig, MemoryBudget, MigrationReport,
-    NotificationBannerPosition, NotificationConfig, PerformanceConfig, PerformanceProfile,
-    PinnedApp, PowerToolsConfig, PrivacyConfig, SavedWeatherCity, StartMenuConfig, ThemeConfig,
-    ThemeMode, TopBarConfig, TopBarMonitorMode, UiDensity, UpdateChannel, UpdateConfig,
-    WeatherConfig, CONFIG_SCHEMA_VERSION, DEFAULT_CONTROL_CENTER_TILES,
+    resolve_dock_monitor_index, resolve_topbar_primary_index, topbar_effective_width,
+    topbar_usable_rect, topbar_uses_secondary_monitors, AnimationConfig, AppConfig, BackupConfig,
+    BatteryConfig, BatteryDisplayMode, ConfigChangeSet, ControlCenterAppTile, ControlCenterConfig,
+    CornerPreset, DockConfig, DockMonitorMode, GeneralConfig, LogLevel, MediaConfig, MemoryBudget,
+    MigrationReport, NotificationBannerPosition, NotificationConfig, PerformanceConfig,
+    PerformanceProfile, PinnedApp, PowerToolsConfig, PrivacyConfig, SavedWeatherCity,
+    StartMenuConfig, ThemeConfig, ThemeMode, TopBarConfig, TopBarMonitorMode, UiDensity,
+    UpdateChannel, UpdateConfig, WeatherConfig, CONFIG_SCHEMA_VERSION,
+    DEFAULT_CONTROL_CENTER_TILES, TOPBAR_USABLE_WIDTH_DEFAULT, TOPBAR_USABLE_WIDTH_MAX,
+    TOPBAR_USABLE_WIDTH_MIN,
 };
 pub use i18n::{format_temperature, weekday_mon0_from_iso, UiLang};
 pub use meta::{

@@ -167,11 +167,11 @@ pub use system_ops::{
     shutdown_audio_thread_locals, snap_window_left, snap_window_right, switch_keyboard_layout,
     sys32_exe, toggle_color_filters, toggle_energy_saver, toggle_high_contrast,
     toggle_live_captions, toggle_magnifier, toggle_master_mic_mute, toggle_master_mute,
-    toggle_narrator, toggle_night_light, toggle_osk, AutostartStatus, BatteryDetails,
-    BatteryHardwareInfo, BatteryRecommendation, CleanupOptions, CleanupReport, DisplayModeInfo,
-    DisplayPowerState, DisplayTopology, HardwareProfile, LocalDateTime, PowerMode, PowerPlanEntry,
-    PowerSettingNotifyGuard, PowerSourceState, RecentItem, SessionLockEvent, SessionNotifyGuard,
-    SystemHighContrastColors, SystemSpecs, UninstallReport, WinXAction,
+    toggle_narrator, toggle_night_light, toggle_osk, topbar_monitor_max_width_dip, AutostartStatus,
+    BatteryDetails, BatteryHardwareInfo, BatteryRecommendation, CleanupOptions, CleanupReport,
+    DisplayModeInfo, DisplayPowerState, DisplayTopology, HardwareProfile, LocalDateTime, PowerMode,
+    PowerPlanEntry, PowerSettingNotifyGuard, PowerSourceState, RecentItem, SessionLockEvent,
+    SessionNotifyGuard, SystemHighContrastColors, SystemSpecs, UninstallReport, WinXAction,
     MIN_SUPPORTED_WINDOWS_BUILD,
 };
 pub use taskbar::{

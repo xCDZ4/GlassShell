@@ -178,6 +178,7 @@ pub enum SliderKind {
     PreviewShowDelay,
     PreviewHideDelay,
     TopBarHeight,
+    TopBarUsableWidth,
     GlassOpacity,
     StartMenuOpacity,
     StartMenuCornerRadius,
@@ -208,6 +209,10 @@ impl SliderKind {
             Self::PreviewShowDelay => (0.0, 1500.0),
             Self::PreviewHideDelay => (60.0, 800.0),
             Self::TopBarHeight => (22.0, 44.0),
+            Self::TopBarUsableWidth => (
+                glass_core::TOPBAR_USABLE_WIDTH_MIN,
+                glass_core::TOPBAR_USABLE_WIDTH_MAX,
+            ),
             Self::GlassOpacity => (0.15, 0.95),
             Self::StartMenuOpacity => (0.15, 0.95),
             Self::StartMenuCornerRadius => (8.0, 32.0),
@@ -224,6 +229,16 @@ impl SliderKind {
         }
     }
 
+    /// Range clamped to the monitor's current max width for the usable-width setting.
+    pub fn effective_range(self) -> (f32, f32) {
+        let (min, max) = self.range();
+        if matches!(self, Self::TopBarUsableWidth) {
+            let m = glass_win_shell::topbar_monitor_max_width_dip();
+            return (min, if m.is_finite() { m.max(min) } else { max });
+        }
+        (min, max)
+    }
+
     pub fn read(self, cfg: &AppConfig, bat: &BatteryDetails) -> f32 {
         match self {
             Self::DockIconSize => cfg.dock.icon_size,
@@ -238,6 +253,7 @@ impl SliderKind {
             Self::PreviewShowDelay => cfg.dock.preview_show_delay_ms as f32,
             Self::PreviewHideDelay => cfg.dock.preview_hide_delay_ms as f32,
             Self::TopBarHeight => cfg.topbar.height,
+            Self::TopBarUsableWidth => cfg.topbar.usable_width,
             Self::GlassOpacity => cfg.theme.glass_opacity,
             Self::StartMenuOpacity => cfg.start_menu.opacity,
             Self::StartMenuCornerRadius => cfg.start_menu.corner_radius,
@@ -283,6 +299,12 @@ impl SliderKind {
                 cfg.dock.preview_hide_delay_ms = ((v / 10.0).round() * 10.0) as u32
             }
             Self::TopBarHeight => cfg.topbar.height = v.round(),
+            Self::TopBarUsableWidth => {
+                cfg.topbar.usable_width = v.round().clamp(
+                    glass_core::TOPBAR_USABLE_WIDTH_MIN,
+                    glass_core::TOPBAR_USABLE_WIDTH_MAX,
+                )
+            }
             Self::GlassOpacity => cfg.theme.glass_opacity = (v * 20.0).round() / 20.0,
             Self::StartMenuOpacity => cfg.start_menu.opacity = (v * 20.0).round() / 20.0,
             Self::StartMenuCornerRadius => cfg.start_menu.corner_radius = v.round(),
@@ -328,6 +350,7 @@ impl SliderKind {
             Self::PreviewShowDelay => format!("{} ms", cfg.dock.preview_show_delay_ms),
             Self::PreviewHideDelay => format!("{} ms", cfg.dock.preview_hide_delay_ms),
             Self::TopBarHeight => format!("{:.0} px", cfg.topbar.height),
+            Self::TopBarUsableWidth => format!("{:.0} px", cfg.topbar.usable_width),
             Self::GlassOpacity => format!("{:.0}%", cfg.theme.glass_opacity * 100.0),
             Self::StartMenuOpacity => format!("{:.0}%", cfg.start_menu.opacity * 100.0),
             Self::StartMenuCornerRadius => format!("{:.0} px", cfg.start_menu.corner_radius),
@@ -430,6 +453,8 @@ pub enum ControlAction {
     TogglePreviewMedia,
     // TopBar
     ToggleTopBar,
+    ToggleTopBarUsableWidth,
+    FocusTopBarUsableWidth,
     ToggleReserveWorkArea,
     ToggleAdaptiveBar,
     ToggleAdaptiveSolid,
@@ -652,6 +677,7 @@ pub struct SettingsState {
     pub tab: SettingsTab,
     pub search_query: String,
     pub search_focused: bool,
+    pub usable_width_edit: Option<String>,
     pub search_selected_idx: usize,
     pub search_cache: RefCell<Option<(String, UiLang, Vec<crate::search::SearchMatch>)>>,
     pub highlighted_setting: Option<&'static str>,
@@ -1059,6 +1085,37 @@ mod tests {
                 assert!(!t.description(lang).trim().is_empty());
             }
         }
+    }
+
+    #[test]
+    fn topbar_usable_width_slider_reads_writes_and_clamps() {
+        let mut cfg = AppConfig::default();
+        let mut bat = BatteryDetails {
+            present: false,
+            percent: 0,
+            is_charging: false,
+            ac_online: false,
+            battery_saver: false,
+            remaining_secs: None,
+            time_to_full_secs: None,
+            power_rate_mw: None,
+            remaining_capacity_mwh: None,
+            max_capacity_mwh: None,
+            power_mode: PowerMode::Balanced,
+            screen_timeout_dc_min: 0,
+            sleep_timeout_dc_min: 0,
+            battery_saver_threshold: 0,
+        };
+        cfg.topbar.usable_width = 2500.0;
+        assert_eq!(SliderKind::TopBarUsableWidth.read(&cfg, &bat), 2500.0);
+        assert_eq!(
+            SliderKind::TopBarUsableWidth.format_value(&cfg, &bat, UiLang::En),
+            "2500 px"
+        );
+        SliderKind::TopBarUsableWidth.write(&mut cfg, &mut bat, 99999.0);
+        assert_eq!(cfg.topbar.usable_width, glass_core::TOPBAR_USABLE_WIDTH_MAX);
+        SliderKind::TopBarUsableWidth.write(&mut cfg, &mut bat, 10.0);
+        assert_eq!(cfg.topbar.usable_width, glass_core::TOPBAR_USABLE_WIDTH_MIN);
     }
 
     #[test]

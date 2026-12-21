@@ -1778,6 +1778,11 @@ fn main() {
                                     lang,
                                     anchor,
                                 );
+                                if let Some((w, h)) = res.card_size {
+                                    config.start_menu.width = w;
+                                    config.start_menu.height = h;
+                                    let _ = config.save();
+                                }
                                 dock.set_start_menu_open(false);
                                 if res.outcome == StartMenuOutcome::OpenLaunchpad {
                                     push_cmd(ShellCommand::OpenLaunchpad);

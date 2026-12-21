@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use view::*;
-use windows::core::w;
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -43,12 +43,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetWindowRect,
     IsWindow, KillTimer, LoadCursorW, PeekMessageW, PostMessageW, PostQuitMessage,
-    RegisterClassExW, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, WaitMessage, HMENU,
-    HTCLIENT, HWND_TOPMOST, IDC_ARROW, MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_SHOW,
-    WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY,
-    WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_TIMER,
-    WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    RegisterClassExW, SetCursor, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, WaitMessage,
+    HMENU, HTCLIENT, HWND_TOPMOST, IDC_ARROW, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE,
+    MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_APP,
+    WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN,
+    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_QUIT,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 const WM_APP_SM_ICON_READY: u32 = WM_APP + 161;
@@ -107,9 +108,11 @@ pub enum StartMenuOutcome {
     OpenLaunchpad,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StartMenuResult {
     pub outcome: StartMenuOutcome,
+    /// Final card size (DIPs) when the user resized the unlocked Start Menu.
+    pub card_size: Option<(f32, f32)>,
 }
 
 fn current_sm_budget() -> MemoryBudget {
@@ -181,6 +184,25 @@ pub fn close_active_start_menu() -> bool {
 struct RenameState {
     group_id: String,
     buffer: String,
+}
+
+#[derive(Debug, Clone)]
+struct ResizeDrag {
+    edge: ResizeEdge,
+    start_cursor_px: (i32, i32),
+    start_rect_px: (i32, i32, i32, i32),
+    last_rect_px: (i32, i32, i32, i32),
+    work_px: (i32, i32, i32, i32),
+    start_card: (f32, f32),
+    dpi: f32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ResizeUpdate {
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
 }
 
 #[derive(Debug, Clone)]
@@ -269,6 +291,11 @@ struct StartMenuState {
     theme: ThemeConfig,
     menu_opacity: f32,
     card_radius: f32,
+    window_w: f32,
+    window_h: f32,
+    size_locked: bool,
+    resize_drag: Option<ResizeDrag>,
+    resized: bool,
     lang: UiLang,
     dpi: f32,
     avatar_photo: Option<IconBitmap>,
@@ -738,6 +765,8 @@ impl StartMenuState {
             power_menu_open: self.power_menu_open,
             toast_text: self.toast.as_ref().map(|(t, _)| t.clone()),
             scroll_y: self.scroll_y.max(0.0),
+            window_w: self.window_w,
+            window_h: self.window_h,
         };
         let mut layout = compute_layout(&inp);
         let max_scroll = (layout.scroll_content_h - layout.scroll_viewport.height()).max(0.0);
@@ -1222,7 +1251,167 @@ impl StartMenuState {
         }
     }
 
+    fn card_w(&self) -> f32 {
+        (self.window_w - CARD_X * 2.0).max(0.0)
+    }
+
+    fn card_h(&self) -> f32 {
+        (self.window_h - CARD_Y - CARD_BOTTOM_MARGIN).max(0.0)
+    }
+
+    fn sync_backdrops_at(&mut self, x_px: i32, y_px: i32) {
+        let card_x_px = x_px + (CARD_X * self.dpi / 96.0).round() as i32;
+        let card_y_px = y_px + (CARD_Y * self.dpi / 96.0).round() as i32;
+        let card_w_px = (self.card_w() * self.dpi / 96.0).round() as i32;
+        let card_h_px = (self.card_h() * self.dpi / 96.0).round() as i32;
+        let card_r_px = (self.card_radius * self.dpi / 96.0).round() as i32;
+        if let Some(ref bd) = self.backdrop {
+            bd.sync_rounded(
+                self.hwnd, card_x_px, card_y_px, card_w_px, card_h_px, card_r_px,
+            );
+        }
+        if let Some(ref mut bd) = self.taskbar_backdrop {
+            bd.show_rounded(
+                self.hwnd, card_x_px, card_y_px, card_w_px, card_h_px, card_r_px,
+            );
+        }
+    }
+
+    fn begin_resize(&mut self, edge: ResizeEdge) -> bool {
+        let mut pt = POINT::default();
+        let mut rc = RECT::default();
+        unsafe {
+            if GetCursorPos(&mut pt).is_err() || GetWindowRect(self.hwnd, &mut rc).is_err() {
+                return false;
+            }
+        }
+        let mon = monitor_from_cursor();
+        let work = mon.work_rect;
+        let rect = (rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top);
+        self.resize_drag = Some(ResizeDrag {
+            edge,
+            start_cursor_px: (pt.x, pt.y),
+            start_rect_px: rect,
+            last_rect_px: rect,
+            work_px: (work.left, work.top, work.right, work.bottom),
+            start_card: (self.card_w(), self.card_h()),
+            dpi: self.dpi,
+        });
+        self.drag = None;
+        self.pressed = None;
+        self.hover = Hit::None;
+        self.capture_pointer();
+        true
+    }
+
+    fn handle_resize_move(&mut self) -> Option<ResizeUpdate> {
+        let mut drag = self.resize_drag.clone()?;
+        let mut pt = POINT::default();
+        unsafe {
+            GetCursorPos(&mut pt).ok()?;
+        }
+        let dx = pt.x - drag.start_cursor_px.0;
+        let dy = pt.y - drag.start_cursor_px.1;
+        let (sx, sy, sw, sh) = drag.start_rect_px;
+        let mut left = sx;
+        let mut top = sy;
+        let mut right = sx + sw;
+        let mut bottom = sy + sh;
+        if drag.edge.has_left() {
+            left = sx + dx;
+        }
+        if drag.edge.has_right() {
+            right = sx + sw + dx;
+        }
+        if drag.edge.has_top() {
+            top = sy + dy;
+        }
+        if drag.edge.has_bottom() {
+            bottom = sy + sh + dy;
+        }
+        let scale = drag.dpi / 96.0;
+        let (wl, wt, wr, wb) = drag.work_px;
+        let cap_w = (((MAX_CARD_W + CARD_X * 2.0) * scale).round() as i32)
+            .min((wr - wl).max(1))
+            .max(1);
+        let cap_h = (((MAX_CARD_H + CARD_Y + CARD_BOTTOM_MARGIN) * scale).round() as i32)
+            .min((wb - wt).max(1))
+            .max(1);
+        let min_w = (((MIN_CARD_W + CARD_X * 2.0) * scale).round() as i32).min(cap_w);
+        let min_h =
+            (((MIN_CARD_H + CARD_Y + CARD_BOTTOM_MARGIN) * scale).round() as i32).min(cap_h);
+        if drag.edge.has_left() {
+            left = left.clamp(right - cap_w, right - min_w).max(wl);
+        } else if drag.edge.has_right() {
+            right = right
+                .clamp(left + min_w, left + cap_w)
+                .min(wr)
+                .max(left + min_w);
+        }
+        if drag.edge.has_top() {
+            top = top.clamp(bottom - cap_h, bottom - min_h).max(wt);
+        } else if drag.edge.has_bottom() {
+            bottom = bottom
+                .clamp(top + min_h, top + cap_h)
+                .min(wb)
+                .max(top + min_h);
+        }
+        let new_w = (right - left).max(1);
+        let new_h = (bottom - top).max(1);
+        let rect = (left, top, new_w, new_h);
+        if rect == drag.last_rect_px {
+            return None;
+        }
+        drag.last_rect_px = rect;
+        self.resize_drag = Some(drag.clone());
+        self.window_w = new_w as f32 * 96.0 / drag.dpi;
+        self.window_h = new_h as f32 * 96.0 / drag.dpi;
+        if (self.card_w() - drag.start_card.0).abs() > 0.05
+            || (self.card_h() - drag.start_card.1).abs() > 0.05
+        {
+            self.resized = true;
+        }
+        let _ = self
+            .surface
+            .resize(new_w.max(1) as u32, new_h.max(1) as u32, self.dpi);
+        Some(ResizeUpdate {
+            x: left,
+            y: top,
+            w: new_w,
+            h: new_h,
+        })
+    }
+
+    fn finish_resize(&mut self) -> bool {
+        if self.resize_drag.take().is_some() {
+            self.pressed = None;
+            self.hover = Hit::None;
+            self.release_pointer();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn resize_edge_under_cursor(&self) -> Option<ResizeEdge> {
+        if let Some(ref drag) = self.resize_drag {
+            return Some(drag.edge);
+        }
+        if self.size_locked {
+            return None;
+        }
+        let (x, y) = unsafe { cursor_dip(self.hwnd, self.dpi)? };
+        let calc = self.compute_view();
+        resize_edge_at(&calc.layout, x, y, false)
+    }
+
     fn handle_mouse_down(&mut self, x: f32, y: f32) {
+        let calc = self.compute_view();
+        if let Some(edge) = resize_edge_at(&calc.layout, x, y, self.size_locked) {
+            if self.begin_resize(edge) {
+                return;
+            }
+        }
         self.commit_rename();
         self.drag = None;
         let calc = self.compute_view();
@@ -1435,6 +1624,9 @@ impl StartMenuState {
     }
 
     fn handle_mouse_up(&mut self, x: f32, y: f32) {
+        if self.finish_resize() {
+            return;
+        }
         if let Some(drag) = self.drag.take() {
             if drag.is_active() {
                 self.release_pointer();
@@ -1836,8 +2028,8 @@ impl StartMenuState {
         RenderFrame {
             tokens: &self.tokens,
             lang,
-            window_w: WIN_W,
-            window_h: WIN_H,
+            window_w: self.window_w,
+            window_h: self.window_h,
             dpi: self.dpi,
             open_t,
             card: l.card,
@@ -1927,6 +2119,15 @@ fn current_user_display_name() -> String {
         .unwrap_or_else(|| "User".to_string())
 }
 
+fn edge_cursor(edge: ResizeEdge) -> PCWSTR {
+    match edge {
+        ResizeEdge::Left | ResizeEdge::Right => IDC_SIZEWE,
+        ResizeEdge::Top | ResizeEdge::Bottom => IDC_SIZENS,
+        ResizeEdge::TopLeft | ResizeEdge::BottomRight => IDC_SIZENWSE,
+        ResizeEdge::TopRight | ResizeEdge::BottomLeft => IDC_SIZENESW,
+    }
+}
+
 unsafe fn cursor_dip(hwnd: HWND, dpi: f32) -> Option<(f32, f32)> {
     let mut pt = POINT::default();
     GetCursorPos(&mut pt).ok()?;
@@ -1985,6 +2186,31 @@ unsafe extern "system" fn sm_wnd_proc(
     let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Option<LRESULT> {
         match msg {
             WM_MOUSEMOVE => {
+                let resize_update = SM.with(|c| {
+                    if let Ok(mut g) = c.try_borrow_mut() {
+                        if let Some(st) = g.as_mut() {
+                            if st.resize_drag.is_some() {
+                                return st.handle_resize_move();
+                            }
+                        }
+                    }
+                    None
+                });
+                if let Some(u) = resize_update {
+                    unsafe {
+                        let _ =
+                            SetWindowPos(hwnd, HWND_TOPMOST, u.x, u.y, u.w, u.h, SWP_NOACTIVATE);
+                    }
+                    SM.with(|c| {
+                        if let Ok(mut g) = c.try_borrow_mut() {
+                            if let Some(st) = g.as_mut() {
+                                st.sync_backdrops_at(u.x, u.y);
+                                st.render();
+                            }
+                        }
+                    });
+                    return Some(LRESULT(0));
+                }
                 SM.with(|c| {
                     if let Ok(mut g) = c.try_borrow_mut() {
                         if let Some(st) = g.as_mut() {
@@ -2064,6 +2290,7 @@ unsafe extern "system" fn sm_wnd_proc(
                         if let Some(st) = g.as_mut() {
                             st.pressed = None;
                             st.drag = None;
+                            st.resize_drag = None;
                             st.render();
                         }
                     }
@@ -2357,6 +2584,23 @@ unsafe extern "system" fn sm_wnd_proc(
                 });
                 Some(LRESULT(0))
             }
+            WM_SETCURSOR => {
+                let edge = SM.with(|c| {
+                    c.try_borrow()
+                        .ok()
+                        .and_then(|g| g.as_ref().and_then(|st| st.resize_edge_under_cursor()))
+                });
+                if let Some(edge) = edge {
+                    unsafe {
+                        if let Ok(cursor) = LoadCursorW(None, edge_cursor(edge)) {
+                            SetCursor(cursor);
+                        }
+                    }
+                    Some(LRESULT(1))
+                } else {
+                    None
+                }
+            }
             WM_NCHITTEST => Some(LRESULT(HTCLIENT as isize)),
             WM_ERASEBKGND => Some(LRESULT(1)),
             WM_CLOSE | WM_DESTROY => {
@@ -2393,6 +2637,7 @@ pub fn show_start_menu_themed(
 ) -> StartMenuResult {
     let empty = StartMenuResult {
         outcome: StartMenuOutcome::None,
+        card_size: None,
     };
     if SM_OPEN.swap(true, Ordering::SeqCst) {
         return empty;
@@ -2433,34 +2678,73 @@ pub fn show_start_menu_themed(
         let h_px;
         let x_px;
         let y_px;
+        let window_w: f32;
+        let window_h: f32;
+        let configured_card_w = if start_menu.width.is_finite() {
+            start_menu.width
+        } else {
+            CARD_W
+        };
+        let configured_card_h = if start_menu.height.is_finite() {
+            start_menu.height
+        } else {
+            CARD_H
+        };
+        let (configured_card_w, configured_card_h) =
+            clamp_card_size(configured_card_w, configured_card_h);
         if let Some(a) = anchor {
             dpi = if a.dpi.is_finite() && a.dpi >= 48.0 {
                 a.dpi
             } else {
                 fallback_dpi
             };
-            w_px = (WIN_W * dpi / 96.0).round() as i32;
-            h_px = (WIN_H * dpi / 96.0).round() as i32;
+            let gap_px = (8.0 * dpi / 96.0).round() as i32;
+            let work_w_dip = (a.work_right_px - a.work_left_px).max(1) as f32 * 96.0 / dpi;
+            let avail_h_dip = (a.dock_top_px - gap_px - a.work_top_px).max(1) as f32 * 96.0 / dpi;
+            let max_card_w = (work_w_dip - CARD_X * 2.0).max(1.0);
+            let max_card_h = (avail_h_dip - CARD_Y).max(1.0);
+            let card_w = configured_card_w
+                .min(max_card_w)
+                .max(MIN_CARD_W.min(max_card_w));
+            let card_h = configured_card_h
+                .min(max_card_h)
+                .max(MIN_CARD_H.min(max_card_h));
+            let (win_w, win_h) = window_size_for_card(card_w, card_h);
+            w_px = (win_w * dpi / 96.0).round() as i32;
+            h_px = (win_h * dpi / 96.0).round() as i32;
+            window_w = win_w;
+            window_h = win_h;
             let card_y_off_px = (CARD_Y * dpi / 96.0).round() as i32;
-            let card_h_px = (CARD_H * dpi / 96.0).round() as i32;
+            let card_h_px = (card_h * dpi / 96.0).round() as i32;
             // Same gap as Dock popovers (PopoverAnchor::AboveDock = 8 DIP). The window's 8 DIP
             // bottom shadow margin ends exactly at the Dock's pill top, so it never overlaps it.
-            let gap_px = (8.0 * dpi / 96.0).round() as i32;
             let max_x = (a.work_right_px - w_px).max(a.work_left_px);
             x_px = (a.center_x_px - w_px / 2).clamp(a.work_left_px, max_x);
             let max_y = (a.work_bottom_px - h_px).max(a.work_top_px);
             y_px = (a.dock_top_px - gap_px - card_y_off_px - card_h_px).clamp(a.work_top_px, max_y);
         } else {
             dpi = fallback_dpi;
-            w_px = (WIN_W * dpi / 96.0).round() as i32;
-            h_px = (WIN_H * dpi / 96.0).round() as i32;
             let work = mon.work_rect;
+            let work_w_dip = (work.right - work.left).max(1) as f32 * 96.0 / dpi;
+            let work_h_dip = (work.bottom - work.top).max(1) as f32 * 96.0 / dpi;
+            let max_card_w = (work_w_dip - CARD_X * 2.0).max(1.0);
+            let max_card_h = (work_h_dip - CARD_Y - CARD_BOTTOM_MARGIN).max(1.0);
+            let card_w = configured_card_w
+                .min(max_card_w)
+                .max(MIN_CARD_W.min(max_card_w));
+            let card_h = configured_card_h
+                .min(max_card_h)
+                .max(MIN_CARD_H.min(max_card_h));
+            let (win_w, win_h) = window_size_for_card(card_w, card_h);
+            w_px = (win_w * dpi / 96.0).round() as i32;
+            h_px = (win_h * dpi / 96.0).round() as i32;
+            window_w = win_w;
+            window_h = win_h;
             let work_w = (work.right - work.left).max(1);
             let work_h = (work.bottom - work.top).max(1);
             x_px = work.left + (work_w - w_px) / 2;
             y_px = work.top + (work_h - h_px) / 2;
         }
-
         let Ok(hwnd) = CreateWindowExW(
             WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
             w!("GlassShellStartMenu"),
@@ -2498,11 +2782,6 @@ pub fn show_start_menu_themed(
         } else {
             GlassBackdropWindow::new_with_blur(dark_mode, tokens.effects.blur_enabled)
         };
-        let card_x_px = x_px + (CARD_X * dpi / 96.0).round() as i32;
-        let card_y_px = y_px + (CARD_Y * dpi / 96.0).round() as i32;
-        let card_w_px = (CARD_W * dpi / 96.0).round() as i32;
-        let card_h_px = (CARD_H * dpi / 96.0).round() as i32;
-        let card_r_px = (start_menu.corner_radius.clamp(0.0, 36.0) * dpi / 96.0).round() as i32;
 
         let (apps_rev, initial_apps) = get_cached_installed_apps_with_rev();
         let needs_scan = !is_installed_apps_cache_fresh()
@@ -2529,6 +2808,11 @@ pub fn show_start_menu_themed(
             theme: theme.clone(),
             menu_opacity: start_menu.opacity.clamp(0.10, 0.98),
             card_radius: start_menu.corner_radius.clamp(0.0, 36.0),
+            window_w,
+            window_h,
+            size_locked: start_menu.size_locked,
+            resize_drag: None,
+            resized: false,
             lang,
             dpi,
             avatar_photo,
@@ -2570,17 +2854,8 @@ pub fn show_start_menu_themed(
             if let Ok(mut guard) = c.try_borrow_mut() {
                 if let Some(st) = guard.as_mut() {
                     st.schedule_icons();
+                    st.sync_backdrops_at(x_px, y_px);
                     st.render();
-                    if let Some(ref bd) = st.backdrop {
-                        bd.sync_rounded(
-                            hwnd, card_x_px, card_y_px, card_w_px, card_h_px, card_r_px,
-                        );
-                    }
-                    if let Some(ref mut bd) = st.taskbar_backdrop {
-                        bd.show_rounded(
-                            hwnd, card_x_px, card_y_px, card_w_px, card_h_px, card_r_px,
-                        );
-                    }
                 }
             }
         });
@@ -2667,7 +2942,18 @@ pub fn show_start_menu_themed(
         ACTIVE_MENU_HWND.store(0, Ordering::Release);
         let (result, pending_power) = SM.with(|c| {
             if let Some(s) = c.borrow_mut().take() {
-                (StartMenuResult { outcome: s.outcome }, s.pending_power)
+                let card_size = if s.resized {
+                    Some((s.card_w().round(), s.card_h().round()))
+                } else {
+                    None
+                };
+                (
+                    StartMenuResult {
+                        outcome: s.outcome,
+                        card_size,
+                    },
+                    s.pending_power,
+                )
             } else {
                 (empty, None)
             }

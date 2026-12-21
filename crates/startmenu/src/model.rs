@@ -12,14 +12,20 @@ pub const CARD_X: f32 = 16.0;
 pub const CARD_Y: f32 = 46.0;
 pub const CARD_W: f32 = 640.0;
 pub const CARD_H: f32 = 590.0;
-pub const LEFT_COL_W: f32 = 409.6; // 64%
-pub const RIGHT_COL_W: f32 = 230.4; // 36%
+pub const CARD_BOTTOM_MARGIN: f32 = 8.0;
+pub const MIN_CARD_W: f32 = 520.0;
+pub const MAX_CARD_W: f32 = 1400.0;
+pub const MIN_CARD_H: f32 = 500.0;
+pub const MAX_CARD_H: f32 = 1000.0;
+const LEFT_COL_RATIO: f32 = 0.64;
 pub const LEFT_PAD_L: f32 = 26.0;
 pub const LEFT_PAD_R: f32 = 22.0;
 pub const RIGHT_PAD_X: f32 = 16.0;
 pub const SEARCH_H: f32 = 40.0;
-pub const SCROLL_H: f32 = 410.0;
 pub const GRID_COLS: usize = 3;
+const MAX_GRID_COLS: usize = 8;
+const MIN_TILE_W: f32 = 96.0;
+const SCROLL_BOTTOM_RESERVE: f32 = 60.0;
 pub const GRID_GAP_X: f32 = 6.0;
 pub const GRID_GAP_Y: f32 = 8.0;
 pub const TILE_H: f32 = 94.0;
@@ -211,6 +217,9 @@ pub struct LayoutInput {
     pub scroll_y: f32,
     /// Character count of the localized "All apps" button label so its hover rect fits the text.
     pub all_apps_label_chars: usize,
+    /// Window size in DIPs; non-positive/non-finite values fall back to [`WIN_W`]/[`WIN_H`].
+    pub window_w: f32,
+    pub window_h: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -262,17 +271,47 @@ pub fn toast_width(text: &str) -> f32 {
     (text.chars().count() as f32 * 6.6 + 36.0).clamp(80.0, 520.0)
 }
 
+pub fn window_size_for_card(card_w: f32, card_h: f32) -> (f32, f32) {
+    (card_w + CARD_X * 2.0, card_h + CARD_Y + CARD_BOTTOM_MARGIN)
+}
+
+pub fn clamp_card_size(card_w: f32, card_h: f32) -> (f32, f32) {
+    (
+        card_w.clamp(MIN_CARD_W, MAX_CARD_W),
+        card_h.clamp(MIN_CARD_H, MAX_CARD_H),
+    )
+}
+
+fn grid_cols_for_width(grid_inner_w: f32) -> usize {
+    (((grid_inner_w + GRID_GAP_X) / (MIN_TILE_W + GRID_GAP_X)).floor() as usize)
+        .clamp(GRID_COLS, MAX_GRID_COLS)
+}
+
 pub fn compute_layout(inp: &LayoutInput) -> StartMenuLayout {
-    let card = Rect::xywh(CARD_X, CARD_Y, CARD_W, CARD_H);
-    let left_col = Rect::xywh(CARD_X, CARD_Y, LEFT_COL_W, CARD_H);
-    let divider_x = CARD_X + LEFT_COL_W;
-    let right_col = Rect::xywh(divider_x, CARD_Y, RIGHT_COL_W, CARD_H);
+    let window_w = if inp.window_w.is_finite() && inp.window_w > 0.0 {
+        inp.window_w
+    } else {
+        WIN_W
+    };
+    let window_h = if inp.window_h.is_finite() && inp.window_h > 0.0 {
+        inp.window_h
+    } else {
+        WIN_H
+    };
+    let card_w = (window_w - CARD_X * 2.0).max(1.0);
+    let card_h = (window_h - CARD_Y - CARD_BOTTOM_MARGIN).max(1.0);
+    let left_col_w = card_w * LEFT_COL_RATIO;
+    let right_col_w = card_w - left_col_w;
+    let card = Rect::xywh(CARD_X, CARD_Y, card_w, card_h);
+    let left_col = Rect::xywh(CARD_X, CARD_Y, left_col_w, card_h);
+    let divider_x = CARD_X + left_col_w;
+    let right_col = Rect::xywh(divider_x, CARD_Y, right_col_w, card_h);
 
     let content_x = CARD_X + LEFT_PAD_L;
-    let content_w = LEFT_COL_W - LEFT_PAD_L - LEFT_PAD_R;
+    let content_w = (left_col_w - LEFT_PAD_L - LEFT_PAD_R).max(0.0);
 
     let search = Rect::xywh(content_x, CARD_Y + 26.0, content_w, SEARCH_H);
-    let grid_inner_w = content_w - SCROLLBAR_RESERVE;
+    let grid_inner_w = (content_w - SCROLLBAR_RESERVE).max(0.0);
     let grid_tiles_w = (grid_inner_w - TAB_BODY_PAD_X * 2.0).max(0.0);
     let all_apps_right = content_x + TAB_BODY_PAD_X + grid_tiles_w;
     let all_apps_w = all_apps_button_width(inp.all_apps_label_chars);
@@ -285,19 +324,22 @@ pub fn compute_layout(inp: &LayoutInput) -> StartMenuLayout {
     let heading_w = (all_apps_btn.left - 8.0 - (content_x + 6.0)).max(40.0);
     let heading = Rect::xywh(content_x + 6.0, search.bottom + 22.0, heading_w, 20.0);
     let scroll_top = heading.bottom + 12.0; // 166
-    let scroll_viewport = Rect::xywh(content_x, scroll_top, content_w, SCROLL_H);
+    let scroll_h = (card_h - (scroll_top - CARD_Y) - SCROLL_BOTTOM_RESERVE).max(32.0);
+    let scroll_viewport = Rect::xywh(content_x, scroll_top, content_w, scroll_h);
     let scroll_y = inp.scroll_y.max(0.0);
     let content_top = scroll_top - scroll_y;
 
-    let tile_w = (grid_inner_w - TAB_BODY_PAD_X * 2.0 - GRID_GAP_X * (GRID_COLS as f32 - 1.0))
-        / GRID_COLS as f32;
+    let grid_cols = grid_cols_for_width(grid_inner_w);
+    let tile_w = (grid_inner_w - TAB_BODY_PAD_X * 2.0 - GRID_GAP_X * (grid_cols as f32 - 1.0))
+        .max(0.0)
+        / grid_cols as f32;
 
     // Visible main-grid tiles: every item of the active page (pinned apps) or search results.
     let mut tiles = Vec::new();
     let mut grid_rows = 0usize;
     for item_index in 0..inp.list_len {
-        let col = item_index % GRID_COLS;
-        let row = item_index / GRID_COLS;
+        let col = item_index % grid_cols;
+        let row = item_index / grid_cols;
         grid_rows = grid_rows.max(row + 1);
         let x = content_x + TAB_BODY_PAD_X + col as f32 * (tile_w + GRID_GAP_X);
         let y = content_top + row as f32 * (TILE_H + GRID_GAP_Y);
@@ -354,12 +396,13 @@ pub fn compute_layout(inp: &LayoutInput) -> StartMenuLayout {
         // Reserve the scrollbar gutter so the group body never sits underneath the scrollbar.
         let body_w = (content_w - SCROLLBAR_RESERVE).max(0.0);
         let body_x = content_x;
-        let tile_w_inner = (body_w - TAB_BODY_PAD_X * 2.0 - GRID_GAP_X * (GRID_COLS as f32 - 1.0))
-            / GRID_COLS as f32;
+        let tile_w_inner = (body_w - TAB_BODY_PAD_X * 2.0 - GRID_GAP_X * (grid_cols as f32 - 1.0))
+            .max(0.0)
+            / grid_cols as f32;
         let mut body_rows = 0usize;
         for slot in 0..active_apps {
-            let col = slot % GRID_COLS;
-            let row = slot / GRID_COLS;
+            let col = slot % grid_cols;
+            let row = slot / grid_cols;
             body_rows = body_rows.max(row + 1);
             let tx = body_x + TAB_BODY_PAD_X + col as f32 * (tile_w_inner + GRID_GAP_X);
             let ty = body_top + TAB_BODY_PAD_TOP + row as f32 * (TILE_H + GRID_GAP_Y);
@@ -377,11 +420,11 @@ pub fn compute_layout(inp: &LayoutInput) -> StartMenuLayout {
         content_bottom_rel = content_bottom_rel.max(body_rect.bottom - content_top);
     }
 
-    let scroll_content_h = (content_bottom_rel + 8.0).max(SCROLL_H);
+    let scroll_content_h = (content_bottom_rel + 8.0).max(scroll_h);
 
     // Empty state hint replaces the grid when there is nothing to list and no tabs are visible.
     let empty_state = if inp.list_len == 0 && !has_groups {
-        Some(Rect::xywh(content_x, scroll_top, content_w, SCROLL_H))
+        Some(Rect::xywh(content_x, scroll_top, content_w, scroll_h))
     } else {
         None
     };
@@ -394,8 +437,8 @@ pub fn compute_layout(inp: &LayoutInput) -> StartMenuLayout {
     };
     let current_page = inp.page.min(pages.saturating_sub(1));
     let show_pager = !inp.searching && pages > 1;
-    let pager_cy = CARD_Y + CARD_H - 18.0 - 11.0; // 596
-    let pager_cx = CARD_X + LEFT_COL_W * 0.5;
+    let pager_cy = card.bottom - 18.0 - 11.0;
+    let pager_cx = CARD_X + left_col_w * 0.5;
     let dot_d = 6.0_f32;
     let active_dot_d = 9.0_f32;
     let dot_gap = 14.0_f32;
@@ -462,18 +505,18 @@ pub fn compute_layout(inp: &LayoutInput) -> StartMenuLayout {
     };
 
     // Right column
-    let right_cx = divider_x + RIGHT_COL_W * 0.5;
+    let right_cx = divider_x + right_col_w * 0.5;
     let avatar_cx = right_cx;
     let avatar_cy = CARD_Y;
     let user_name = Rect::xywh(
         right_col.left + 10.0,
         CARD_Y + 56.0,
-        RIGHT_COL_W - 20.0,
+        right_col_w - 20.0,
         32.0,
     );
     let mut quick_links = Vec::with_capacity(QUICK_LINKS.len());
     let ql_x = right_col.left + RIGHT_PAD_X;
-    let ql_w = RIGHT_COL_W - RIGHT_PAD_X * 2.0;
+    let ql_w = right_col_w - RIGHT_PAD_X * 2.0;
     let ql_start = user_name.bottom + 22.0;
     for (i, kind) in QUICK_LINKS.iter().enumerate() {
         let y = ql_start + i as f32 * (QUICK_ROW_H + QUICK_GAP);
@@ -485,7 +528,7 @@ pub fn compute_layout(inp: &LayoutInput) -> StartMenuLayout {
     // "All apps" button right-aligned on the "My Apps" heading line (grid right edge),
     // computed above so the heading text box never overlaps the button.
     let power_cx = right_cx;
-    let power_cy = CARD_Y + CARD_H - 18.0 - POWER_R;
+    let power_cy = card.bottom - 18.0 - POWER_R;
     let power_rect = Rect::xywh(
         power_cx - POWER_R,
         power_cy - POWER_R,
@@ -520,8 +563,8 @@ pub fn compute_layout(inp: &LayoutInput) -> StartMenuLayout {
     let toast = inp.toast_text.as_ref().map(|text| {
         let w = toast_width(text);
         Rect::xywh(
-            (WIN_W - w) * 0.5,
-            WIN_H - TOAST_BOTTOM_MARGIN - TOAST_H,
+            (window_w - w) * 0.5,
+            window_h - TOAST_BOTTOM_MARGIN - TOAST_H,
             w,
             TOAST_H,
         )
@@ -626,6 +669,74 @@ pub fn pager_wheel_page(
     let step: isize = if delta_rows > 0.0 { -1 } else { 1 };
     let current = current_page.min(pages - 1) as isize;
     Some((current + step).rem_euclid(pages as isize) as usize)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResizeEdge {
+    Left,
+    Right,
+    Top,
+    Bottom,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl ResizeEdge {
+    pub fn has_left(self) -> bool {
+        matches!(self, Self::Left | Self::TopLeft | Self::BottomLeft)
+    }
+
+    pub fn has_right(self) -> bool {
+        matches!(self, Self::Right | Self::TopRight | Self::BottomRight)
+    }
+
+    pub fn has_top(self) -> bool {
+        matches!(self, Self::Top | Self::TopLeft | Self::TopRight)
+    }
+
+    pub fn has_bottom(self) -> bool {
+        matches!(self, Self::Bottom | Self::BottomLeft | Self::BottomRight)
+    }
+}
+
+pub const RESIZE_EDGE_ZONE: f32 = 7.0;
+const RESIZE_OUTER_SLOP: f32 = 2.0;
+
+/// Returns the card edge/corner under `(x, y)` when resizing is unlocked.
+pub fn resize_edge_at(
+    layout: &StartMenuLayout,
+    x: f32,
+    y: f32,
+    locked: bool,
+) -> Option<ResizeEdge> {
+    if locked {
+        return None;
+    }
+    let c = layout.card;
+    if x < c.left - RESIZE_OUTER_SLOP
+        || x > c.right + RESIZE_OUTER_SLOP
+        || y < c.top - RESIZE_OUTER_SLOP
+        || y > c.bottom + RESIZE_OUTER_SLOP
+    {
+        return None;
+    }
+    let left = x <= c.left + RESIZE_EDGE_ZONE;
+    let right = x >= c.right - RESIZE_EDGE_ZONE;
+    let top = y <= c.top + RESIZE_EDGE_ZONE;
+    let bottom = y >= c.bottom - RESIZE_EDGE_ZONE;
+    match (left, right, top, bottom) {
+        (true, _, true, _) => Some(ResizeEdge::TopLeft),
+        (_, true, true, _) => Some(ResizeEdge::TopRight),
+        (true, _, _, true) => Some(ResizeEdge::BottomLeft),
+        (_, true, _, true) => Some(ResizeEdge::BottomRight),
+        (true, _, _, _) => Some(ResizeEdge::Left),
+        (_, true, _, _) => Some(ResizeEdge::Right),
+        (_, _, true, _) => Some(ResizeEdge::Top),
+        (_, _, _, true) => Some(ResizeEdge::Bottom),
+        _ => None,
+    }
 }
 
 /// Pure insert slot (0..=tabs.len()) for dragging a tab to cursor `(x, y)`.
@@ -868,6 +979,76 @@ mod tests {
     }
 
     #[test]
+    fn layout_tracks_resized_window_columns_rows_and_edges() {
+        let mut inp = base_input();
+        let base = compute_layout(&inp);
+        assert!((base.card.width() - 640.0).abs() < 0.01);
+        assert!((base.card.height() - 590.0).abs() < 0.01);
+        assert!((base.scroll_viewport.height() - 410.0).abs() < 0.01);
+        let base_cols = base
+            .tiles
+            .iter()
+            .filter(|t| (t.rect.top - base.tiles[0].rect.top).abs() < 0.01)
+            .count();
+        assert_eq!(base_cols, 3);
+
+        inp.window_w = 1000.0;
+        inp.window_h = 800.0;
+        inp.group_names = vec!["Notes".into()];
+        inp.group_app_counts = vec![10];
+        let big = compute_layout(&inp);
+        assert!((big.card.width() - 968.0).abs() < 0.01);
+        assert!((big.card.height() - 746.0).abs() < 0.01);
+        assert!(big.scroll_viewport.height() > base.scroll_viewport.height());
+        let big_cols = big
+            .tiles
+            .iter()
+            .filter(|t| (t.rect.top - big.tiles[0].rect.top).abs() < 0.01)
+            .count();
+        assert!(big_cols > 3);
+        for col in 0..big_cols {
+            let main = big.tiles[col].rect;
+            let tab = big.tab_tiles[col].rect;
+            assert!((main.left - tab.left).abs() < 0.01);
+            assert!((main.width() - tab.width()).abs() < 0.01);
+        }
+        // A taller window exposes more grid rows inside the scroll viewport.
+        let visible_rows = |l: &StartMenuLayout| {
+            let mut ys: Vec<i32> = l
+                .tiles
+                .iter()
+                .filter(|t| {
+                    t.rect.bottom > l.scroll_viewport.top && t.rect.top < l.scroll_viewport.bottom
+                })
+                .map(|t| (t.rect.top * 10.0).round() as i32)
+                .collect();
+            ys.sort_unstable();
+            ys.dedup();
+            ys.len()
+        };
+        assert!(visible_rows(&big) > visible_rows(&base));
+        assert_eq!(window_size_for_card(640.0, 590.0), (672.0, 644.0));
+        assert_eq!(clamp_card_size(10.0, 9999.0), (MIN_CARD_W, MAX_CARD_H));
+
+        assert_eq!(
+            resize_edge_at(&base, base.card.left + 2.0, base.card.top + 2.0, false),
+            Some(ResizeEdge::TopLeft)
+        );
+        assert_eq!(
+            resize_edge_at(&base, base.card.right - 2.0, base.card.center_y(), false),
+            Some(ResizeEdge::Right)
+        );
+        assert_eq!(
+            resize_edge_at(&base, base.card.center_x(), base.card.center_y(), false),
+            None
+        );
+        assert_eq!(
+            resize_edge_at(&base, base.card.left + 2.0, base.card.top + 2.0, true),
+            None
+        );
+    }
+
+    #[test]
     fn pager_wheel_changes_page_only_over_pager_controls() {
         let mut inp = base_input();
         inp.list_len = 5;
@@ -1096,7 +1277,7 @@ mod tests {
         assert!(l.tab_body.is_some());
         assert_eq!(l.tab_tiles.len(), 12);
         let content_x = CARD_X + LEFT_PAD_L;
-        let content_w = LEFT_COL_W - LEFT_PAD_L - LEFT_PAD_R;
+        let content_w = CARD_W * 0.64 - LEFT_PAD_L - LEFT_PAD_R;
         for tab in &l.tabs {
             assert!(tab.rect.left >= content_x - 0.01);
             assert!(tab.rect.right <= content_x + content_w + 0.01);

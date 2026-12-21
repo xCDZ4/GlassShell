@@ -379,6 +379,8 @@ pub enum ControlAction {
     SetTopBarMonitor(TopBarMonitorMode, usize),
     ToggleSpotlight,
     ToggleLaunchpad,
+    ToggleStartMenuEnabled,
+    ToggleStartMenuWinKey,
     ToggleConfirmDestructive,
     ToggleWidgetsEnabled,
     ToggleWidgetsLocked,

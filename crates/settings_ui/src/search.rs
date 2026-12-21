@@ -74,6 +74,22 @@ pub const SEARCH_INDEX: &[SearchEntry] = &[
         keywords: "launchpad apps grid drawer програми лаунчпад",
     },
     SearchEntry {
+        id: "general.start_menu_enabled",
+        tab: SettingsTab::General,
+        title_key: "set.start_menu_enabled_title",
+        fallback_title: None,
+        desc_key: "set.start_menu_enabled_desc",
+        keywords: "start menu glassshell inicio dock native windows пуск",
+    },
+    SearchEntry {
+        id: "general.start_menu_win_key",
+        tab: SettingsTab::General,
+        title_key: "set.start_menu_win_key_title",
+        fallback_title: None,
+        desc_key: "set.start_menu_win_key_desc",
+        keywords: "start menu win key windows key super startmenu dock пуск",
+    },
+    SearchEntry {
         id: "general.confirm_destructive",
         tab: SettingsTab::General,
         title_key: "set.confirm_destructive",

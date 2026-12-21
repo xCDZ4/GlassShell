@@ -1,3 +1,4 @@
+pub mod account_picture;
 pub mod appbar;
 pub mod apps_index;
 pub mod audio_mixer;
@@ -23,9 +24,11 @@ pub mod tray_reader;
 pub mod updater_win;
 pub mod watchdog;
 pub mod weather;
+pub mod win_key;
 pub mod window_capture;
 pub mod windows_tracker;
 
+pub use account_picture::current_user_account_picture;
 pub use appbar::{
     enumerate_monitors, restore_all_monitor_work_areas, unregister_all_appbars, BottomAppBarGuard,
     MonitorDescriptor, MonitorWorkAreaSnapshot, TopAppBarGuard,
@@ -198,6 +201,11 @@ pub use weather::{
     clear_weather_cache, fetch_weather_forecast, get_cached_weather, localize_city,
     search_weather_locations, store_cached_weather, wmo_code_label, wmo_code_to_icon, WeatherDay,
     WeatherIconKind, WeatherLocation, WeatherSnapshot,
+};
+pub use win_key::{
+    install_win_key_hook, is_win_key_hook_active, set_win_key_hook_enabled,
+    set_win_key_hook_target, shutdown_win_key_hook, win_key_hook_target, WinKeyDecision,
+    WinKeyTapTracker,
 };
 pub use window_capture::{capture_window_snapshot, WindowSnapshot};
 pub use windows_tracker::{

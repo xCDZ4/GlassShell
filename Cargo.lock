@@ -80,6 +80,7 @@ dependencies = [
  "glass_powertools",
  "glass_settings_ui",
  "glass_spotlight",
+ "glass_startmenu",
  "glass_topbar",
  "glass_widgets",
  "glass_win_shell",
@@ -89,6 +90,17 @@ dependencies = [
 
 [[package]]
 name = "glass_spotlight"
+version = "1.0.2"
+dependencies = [
+ "glass_core",
+ "glass_gfx",
+ "glass_win_shell",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
+name = "glass_startmenu"
 version = "1.0.2"
 dependencies = [
  "glass_core",

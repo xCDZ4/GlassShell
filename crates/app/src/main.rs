@@ -35,6 +35,7 @@ use glass_settings_ui::{
 use glass_spotlight::{
     close_spotlight_if_open, is_spotlight_open, show_spotlight_themed, SpotlightOutcome,
 };
+use glass_startmenu::{show_start_menu_themed, StartMenuOutcome};
 use glass_topbar::{TopBarAction, TopBarController};
 use glass_widgets::{WidgetsAction, WidgetsController};
 use glass_win_shell::{
@@ -121,6 +122,7 @@ enum ShellCommand {
     ForgetCenteredWindow(isize),
     NotificationsUpdated,
     DismissBridgedNotification(u32),
+    OpenStartMenu,
     OpenLaunchpad,
     OpenSpotlight,
     OpenWidgetGallery,
@@ -175,6 +177,7 @@ static OBJ_LIFECYCLE_THROTTLE: EventThrottle = EventThrottle::new(100);
 static STARTUP_UPDATE_TOAST: Mutex<Option<glass_core::updater::ReleaseInfo>> = Mutex::new(None);
 static MAIN_WAKE_HWND: AtomicIsize = AtomicIsize::new(0);
 static WM_OPEN_SETTINGS_IPC: AtomicU32 = AtomicU32::new(0);
+static WM_OPEN_START_MENU_IPC: AtomicU32 = AtomicU32::new(0);
 static PENDING_BG_TOASTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 fn open_settings_ipc_msg() -> u32 {
@@ -186,6 +189,19 @@ fn open_settings_ipc_msg() -> u32 {
     let msg = unsafe { RegisterWindowMessageW(w!("GlassShell.OpenSettings.v1")) };
     if msg != 0 {
         WM_OPEN_SETTINGS_IPC.store(msg, Ordering::Relaxed);
+    }
+    msg
+}
+
+fn open_start_menu_ipc_msg() -> u32 {
+    let cached = WM_OPEN_START_MENU_IPC.load(Ordering::Relaxed);
+    if cached != 0 {
+        return cached;
+    }
+    // SAFETY: Static null-terminated UTF-16 message name passed to `RegisterWindowMessageW`.
+    let msg = unsafe { RegisterWindowMessageW(w!("GlassShell.OpenStartMenu.v1")) };
+    if msg != 0 {
+        WM_OPEN_START_MENU_IPC.store(msg, Ordering::Relaxed);
     }
     msg
 }
@@ -623,6 +639,7 @@ fn sync_performance_runtime(cfg: &AppConfig) {
     glass_gfx::set_d2d_max_texture_memory(d2d_max_tex_bytes);
     glass_launchpad::set_launchpad_memory_budget(budget);
     glass_spotlight::set_spotlight_memory_budget(budget);
+    glass_startmenu::set_start_menu_memory_budget(budget);
     glass_win_shell::set_media_memory_limits(
         budget.media_artwork_max_px,
         budget.media_max_cached_sessions,
@@ -757,6 +774,11 @@ fn apply_shell_config_diff(
     }
     if diff.animations {
         glass_gfx::set_global_motion(&current.animations, is_os_reduced_motion_enabled());
+    }
+    if diff.general {
+        glass_win_shell::set_win_key_hook_enabled(
+            current.general.start_menu_enabled && current.general.start_menu_win_key,
+        );
     }
     if diff.general || diff.animations {
         glass_win_shell::set_haptics_enabled(
@@ -1063,6 +1085,12 @@ unsafe extern "system" fn session_wnd_proc(
                 wake_main_loop();
                 return LRESULT(0);
             }
+            let sm_ipc = open_start_menu_ipc_msg();
+            if sm_ipc != 0 && msg == sm_ipc {
+                push_cmd(ShellCommand::OpenStartMenu);
+                wake_main_loop();
+                return LRESULT(0);
+            }
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
     }))
@@ -1070,6 +1098,7 @@ unsafe extern "system" fn session_wnd_proc(
 }
 
 fn shutdown_ui_caches_and_gfx() {
+    glass_startmenu::destroy_start_menu();
     glass_launchpad::destroy_launchpad();
     glass_spotlight::destroy_spotlight();
     glass_topbar::destroy_media_banner();
@@ -1291,6 +1320,13 @@ fn main() {
     let dock = match DockController::create(
         config.clone(),
         Box::new(|act| match act {
+            DockAction::OpenStartMenu => {
+                if glass_startmenu::is_start_menu_open() {
+                    glass_startmenu::close_active_start_menu();
+                } else if !glass_gfx::was_recently_dismissed_outside(250) {
+                    push_cmd(ShellCommand::OpenStartMenu);
+                }
+            }
             DockAction::OpenLaunchpad => push_cmd(ShellCommand::OpenLaunchpad),
             DockAction::OpenSpotlight => push_cmd(ShellCommand::OpenSpotlight),
             DockAction::OpenSettings => push_cmd(ShellCommand::OpenSettings),
@@ -1321,6 +1357,10 @@ fn main() {
 
     let session_hwnd = session_window.as_ref().map(|s| s.hwnd).unwrap_or_default();
     SESSION_HWND.store(session_hwnd.0 as isize, Ordering::Release);
+    glass_win_shell::set_win_key_hook_target(session_hwnd.0 as isize, open_start_menu_ipc_msg());
+    glass_win_shell::set_win_key_hook_enabled(
+        config.general.start_menu_enabled && config.general.start_menu_win_key,
+    );
 
     let mut powertools = PowerToolsManager::new_with_hwnd(session_hwnd, config.powertools.clone());
     sync_live_powertools_state(&config);
@@ -1710,6 +1750,34 @@ fn main() {
                     ShellCommand::ExternalMinimizeStart(hwnd) => {
                         if config.dock.show_minimized_windows {
                             dock.on_external_minimize_start(hwnd);
+                        }
+                    }
+                    ShellCommand::OpenStartMenu => {
+                        if !session_locked && !display_off && !glass_startmenu::is_start_menu_open()
+                        {
+                            if config.general.start_menu_enabled {
+                                let lang = detect_os_lang(&config.general.language);
+                                let theme = effective_theme_for(&config);
+                                let anchor = dock.start_menu_anchor().map(
+                                    |(dock_top_px, center_x_px, dpi, wl, wt, wr, wb)| {
+                                        glass_startmenu::StartMenuAnchor {
+                                            dock_top_px,
+                                            center_x_px,
+                                            dpi,
+                                            work_left_px: wl,
+                                            work_top_px: wt,
+                                            work_right_px: wr,
+                                            work_bottom_px: wb,
+                                        }
+                                    },
+                                );
+                                let res = show_start_menu_themed(&theme, lang, anchor);
+                                if res.outcome == StartMenuOutcome::OpenLaunchpad {
+                                    push_cmd(ShellCommand::OpenLaunchpad);
+                                }
+                            } else {
+                                glass_win_shell::open_start_menu();
+                            }
                         }
                     }
                     ShellCommand::OpenLaunchpad => {
@@ -2498,6 +2566,7 @@ fn main() {
         }
     }
 
+    glass_win_shell::shutdown_win_key_hook();
     MAIN_WAKE_HWND.store(0, Ordering::SeqCst);
     drop(notif_bridge);
     drop(powertools);

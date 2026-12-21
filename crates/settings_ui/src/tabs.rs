@@ -1383,7 +1383,7 @@ fn render_general(p: &mut PageCtx, controls: &mut Vec<HitControl>, y: &mut f32) 
 
     section_heading(p, y, p.lang.t("set.sec_startup_shell"));
     let th = toggle_row_h(p.tokens);
-    let mut start_grp = InsetGroup::begin(p, *y, th * 6.0);
+    let mut start_grp = InsetGroup::begin(p, *y, th * 8.0);
     group_toggle_row(
         &mut start_grp,
         p,
@@ -1437,6 +1437,28 @@ fn render_general(p: &mut PageCtx, controls: &mut Vec<HitControl>, y: &mut f32) 
         p.lang.t("set.launchpad_desc"),
         p.st.config.general.launchpad_enabled,
         ControlAction::ToggleLaunchpad,
+        controls,
+    );
+    group_toggle_row(
+        &mut start_grp,
+        p,
+        y,
+        "general.start_menu_enabled",
+        p.lang.t("set.start_menu_enabled_title"),
+        p.lang.t("set.start_menu_enabled_desc"),
+        p.st.config.general.start_menu_enabled,
+        ControlAction::ToggleStartMenuEnabled,
+        controls,
+    );
+    group_toggle_row(
+        &mut start_grp,
+        p,
+        y,
+        "general.start_menu_win_key",
+        p.lang.t("set.start_menu_win_key_title"),
+        p.lang.t("set.start_menu_win_key_desc"),
+        p.st.config.general.start_menu_win_key,
+        ControlAction::ToggleStartMenuWinKey,
         controls,
     );
     group_toggle_row(

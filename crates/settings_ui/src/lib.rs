@@ -2068,6 +2068,14 @@ impl SettingsState {
                 self.config.general.launchpad_enabled = !self.config.general.launchpad_enabled;
                 self.on_draft_mutated();
             }
+            ControlAction::ToggleStartMenuEnabled => {
+                self.config.general.start_menu_enabled = !self.config.general.start_menu_enabled;
+                self.on_draft_mutated();
+            }
+            ControlAction::ToggleStartMenuWinKey => {
+                self.config.general.start_menu_win_key = !self.config.general.start_menu_win_key;
+                self.on_draft_mutated();
+            }
             ControlAction::ToggleConfirmDestructive => {
                 self.config.general.confirm_destructive_actions =
                     !self.config.general.confirm_destructive_actions;

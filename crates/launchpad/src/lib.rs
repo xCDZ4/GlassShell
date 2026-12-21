@@ -108,6 +108,7 @@ const APP_ADMIN: usize = 2;
 const APP_LP_PIN_TOGGLE: usize = 3;
 const APP_PIN_TOGGLE: usize = 4;
 const APP_LOCATION: usize = 5;
+const APP_STARTMENU_PIN_TOGGLE: usize = 6;
 
 struct LpHost {
     hwnd: HWND,
@@ -1529,6 +1530,16 @@ fn handle_launchpad_rclick(x_px: i32, y_px: i32) {
             danger: false,
         },
         PopoverEntry::Item {
+            id: APP_STARTMENU_PIN_TOGGLE,
+            label: if glass_core::is_start_menu_pinned(&path) {
+                lang.t("sm.unpin_from_start")
+            } else {
+                lang.t("sm.pin_to_start")
+            }
+            .into(),
+            danger: false,
+        },
+        PopoverEntry::Item {
             id: APP_LOCATION,
             label: lang.t("lp.open_location").into(),
             danger: false,
@@ -1570,6 +1581,11 @@ fn handle_launchpad_rclick(x_px: i32, y_px: i32) {
                             st.outcome = LaunchpadOutcome::PinToDock { name, path };
                         }
                         st.closed = true;
+                    }
+                    Some(APP_STARTMENU_PIN_TOGGLE) => {
+                        let _ = glass_core::toggle_start_menu_pin(&name, &path);
+                        force_foreground_window(lp_hwnd);
+                        st.render();
                     }
                     Some(APP_LOCATION) => {
                         open_file_location(&path);

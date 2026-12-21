@@ -284,6 +284,26 @@ pub fn collect_system_footprint_full(
         exists: spaces_file.exists(),
     });
 
+    // Optional Start Menu tab groups file (created only when the user saves a tab group)
+    let startmenu_file = p.startmenu_path();
+    entries.push(FootprintEntry {
+        name: "Data/Config/startmenu.json (Start Menu tab groups)".to_string(),
+        location: startmenu_file.display().to_string(),
+        kind: FootprintKind::ConfigFile,
+        purpose: "User-created Start Menu app tab groups".to_string(),
+        required: false,
+        optional: true,
+        user_enabled: startmenu_file.exists(),
+        removable: true,
+        ownership: OwnershipStatus::ConfirmedOwned,
+        size_bytes: if startmenu_file.exists() {
+            dir_size_bytes(&startmenu_file)
+        } else {
+            0
+        },
+        exists: startmenu_file.exists(),
+    });
+
     // Optional DPAPI-encrypted Clipboard History store & thumbnails (created only when enabled by user)
     let clip_file = p.clipboard_data_path();
     entries.push(FootprintEntry {

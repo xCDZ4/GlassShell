@@ -109,6 +109,8 @@ pub struct MemoryBudget {
     pub dock_icon_max_bytes: usize,
     pub launchpad_raw_icon_max_entries: usize,
     pub launchpad_raw_icon_max_bytes: usize,
+    pub startmenu_raw_icon_max_entries: usize,
+    pub startmenu_raw_icon_max_bytes: usize,
     pub spotlight_icon_max_entries: usize,
     pub icon_extract_px: u32,
     pub tray_icon_px: u32,
@@ -169,6 +171,8 @@ impl PerformanceConfig {
             dock_icon_max_bytes: dock_bytes_cap.min(total_limit_bytes / 4),
             launchpad_raw_icon_max_entries: lp_entries,
             launchpad_raw_icon_max_bytes: lp_bytes_cap.min(total_limit_bytes / 4),
+            startmenu_raw_icon_max_entries: lp_entries,
+            startmenu_raw_icon_max_bytes: lp_bytes_cap.min(total_limit_bytes / 4),
             spotlight_icon_max_entries: spotlight_entries,
             icon_extract_px: icon_px,
             tray_icon_px: 32,
@@ -761,6 +765,12 @@ pub struct GeneralConfig {
     pub spotlight_enabled: bool,
     #[serde(default = "default_true")]
     pub launchpad_enabled: bool,
+    #[serde(default = "default_true")]
+    pub start_menu_enabled: bool,
+    /// Opt-in: pressing the Windows key opens GlassShell's Start Menu. Disabled by default;
+    /// the hook observer never blocks input and leaves Win+<key> combinations untouched.
+    #[serde(default)]
+    pub start_menu_win_key: bool,
     #[serde(default)]
     pub confirm_destructive_actions: bool,
     #[serde(default)]
@@ -1464,6 +1474,8 @@ impl Default for GeneralConfig {
             auto_hide_fullscreen: true,
             spotlight_enabled: true,
             launchpad_enabled: true,
+            start_menu_enabled: true,
+            start_menu_win_key: false,
             confirm_destructive_actions: true,
             launchpad_pinned_apps: Vec::new(),
             first_run_preset_applied: false,

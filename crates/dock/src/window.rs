@@ -16,9 +16,9 @@ use glass_win_shell::{
     is_any_window_maximized_or_overlapping_dock, is_energy_saver_effective,
     is_foreground_fullscreen, is_on_desktop, is_protected_system_process, launch_app,
     launch_app_as_admin, open_file_location, open_paths_with_app, open_recycle_bin,
-    open_start_menu, parse_energy_saver_broadcast, resolve_dropped_path, restore_and_focus_window,
-    restore_taskbar, terminate_app_process, trigger_haptic, BottomAppBarGuard, HapticCue,
-    MonitorDescriptor, PowerSettingNotifyGuard, TaskbarGuard, WinXAction, WindowInfo,
+    parse_energy_saver_broadcast, resolve_dropped_path, restore_and_focus_window, restore_taskbar,
+    terminate_app_process, trigger_haptic, BottomAppBarGuard, HapticCue, MonitorDescriptor,
+    PowerSettingNotifyGuard, TaskbarGuard, WinXAction, WindowInfo,
 };
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -139,6 +139,7 @@ const CMD_RUN_AS_ADMIN: usize = 1016;
 const CMD_CLOSE_ALL_WINS: usize = 1017;
 const CMD_FORCE_QUIT: usize = 1018;
 const CMD_OPEN_DOCK_SETTINGS: usize = 1019;
+const CMD_STARTMENU_PIN_TOGGLE: usize = 1024;
 const CMD_TOGGLE_MAGNIFICATION: usize = 1020;
 const CMD_OPEN_WIDGETS: usize = 1021;
 const CMD_SHOW_DESKTOP: usize = 1022;
@@ -165,6 +166,34 @@ fn dock_item_has_real_file_path(item: &crate::model::DockItem) -> bool {
     dock_item_executable_path(item).is_some_and(|p| !p.is_empty() && !p.starts_with("shell:"))
 }
 
+fn dock_start_menu_pin_entry(
+    lang: glass_core::UiLang,
+    item: &crate::model::DockItem,
+) -> Option<PopoverEntry> {
+    let path = dock_item_executable_path(item)?;
+    let clean = path.trim();
+    if clean.is_empty()
+        || clean.starts_with("shell:")
+        || clean.starts_with("ms-")
+        || clean.starts_with("http://")
+        || clean.starts_with("https://")
+    {
+        return None;
+    }
+    let pinned = glass_core::is_start_menu_pinned(clean);
+    Some(PopoverEntry::Item {
+        id: CMD_STARTMENU_PIN_TOGGLE,
+        label: lang
+            .t(if pinned {
+                "sm.unpin_from_start"
+            } else {
+                "sm.pin_to_start"
+            })
+            .into(),
+        danger: false,
+    })
+}
+
 fn dock_item_can_force_quit(item: &crate::model::DockItem) -> bool {
     if item.primary_hwnd().is_none() {
         return false;
@@ -177,6 +206,7 @@ fn dock_item_can_force_quit(item: &crate::model::DockItem) -> bool {
 
 #[derive(Debug, Clone)]
 pub enum DockAction {
+    OpenStartMenu,
     OpenLaunchpad,
     OpenSpotlight,
     OpenSettings,
@@ -392,6 +422,26 @@ impl DockHostState {
         let cfg = &self.model.config.dock;
         let pill_h_dip = cfg.icon_size + cfg.padding_y * 2.0 + cfg.bottom_margin + 6.0;
         self.monitor_rect.bottom - dip_to_px(pill_h_dip, self.dpi)
+    }
+
+    /// Anchor info for the GlassShell Start Menu:
+    /// `(dock_top_px, center_x_px, dpi, work_left_px, work_top_px, work_right_px, work_bottom_px)`.
+    /// `dock_top_px` is the visible Dock pill's top edge on the Dock's monitor.
+    pub fn start_menu_anchor(&self) -> Option<(i32, i32, f32, i32, i32, i32, i32)> {
+        let w = self.monitor_rect.right - self.monitor_rect.left;
+        let h = self.monitor_rect.bottom - self.monitor_rect.top;
+        if w <= 0 || h <= 0 || !self.dpi.is_finite() || self.dpi < 48.0 {
+            return None;
+        }
+        Some((
+            self.dock_resting_top_px(),
+            self.monitor_rect.left + w / 2,
+            self.dpi,
+            self.monitor_rect.left,
+            self.monitor_rect.top,
+            self.monitor_rect.right,
+            self.monitor_rect.bottom,
+        ))
     }
 
     /// Dynamically adapts Dock, Backdrop, Edge Trigger, and Preview whenever monitor layout,
@@ -1846,7 +1896,7 @@ impl DockHostState {
 
             let item = self.model.items[idx].clone();
             match &item.kind {
-                DockItemKind::StartMenu => open_start_menu(),
+                DockItemKind::StartMenu => (self.action_callback)(DockAction::OpenStartMenu),
                 DockItemKind::Launchpad => (self.action_callback)(DockAction::OpenLaunchpad),
                 DockItemKind::Search => (self.action_callback)(DockAction::OpenSpotlight),
                 DockItemKind::Calendar => WinXAction::WindowsSettings.execute(),
@@ -2303,6 +2353,9 @@ impl DockHostState {
                             label: lang.t("dock.remove_from_dock").into(),
                             danger: false,
                         });
+                        if let Some(entry) = dock_start_menu_pin_entry(lang, item) {
+                            entries.push(entry);
+                        }
                         entries.push(PopoverEntry::Separator);
                         if item.windows.len() > 1 {
                             entries.push(PopoverEntry::Item {
@@ -2352,6 +2405,9 @@ impl DockHostState {
                             label: lang.t("dock.remove_from_dock").into(),
                             danger: true,
                         });
+                        if let Some(entry) = dock_start_menu_pin_entry(lang, item) {
+                            entries.push(entry);
+                        }
                     }
                     return (anchor_x, anchor_y, theme, false, hit_item, entries);
                 }
@@ -2392,6 +2448,9 @@ impl DockHostState {
                         label: lang.t("dock.keep_in_dock").into(),
                         danger: false,
                     });
+                    if let Some(entry) = dock_start_menu_pin_entry(lang, item) {
+                        entries.push(entry);
+                    }
                     entries.push(PopoverEntry::Separator);
                     if item.windows.len() > 1 {
                         entries.push(PopoverEntry::Item {
@@ -2675,6 +2734,13 @@ impl DockHostState {
                 if let Some(item) = hit_item {
                     let hwnds: Vec<isize> = item.windows.iter().map(|w| w.hwnd).collect();
                     close_all_windows(&hwnds);
+                }
+            }
+            CMD_STARTMENU_PIN_TOGGLE => {
+                if let Some(item) = hit_item {
+                    if let Some(path) = dock_item_executable_path(&item) {
+                        let _ = glass_core::toggle_start_menu_pin(&item.label, &path);
+                    }
                 }
             }
             CMD_FORCE_QUIT => {
@@ -3947,6 +4013,16 @@ impl DockController {
                 .ok()
                 .and_then(|g| g.as_ref().map(|h| h.animating || h.needs_render))
                 .unwrap_or(false)
+        })
+    }
+
+    /// Anchor info for the GlassShell Start Menu:
+    /// `(dock_top_px, center_x_px, dpi, work_left_px, work_top_px, work_right_px, work_bottom_px)`.
+    pub fn start_menu_anchor(&self) -> Option<(i32, i32, f32, i32, i32, i32, i32)> {
+        HOST.with(|c| {
+            c.try_borrow()
+                .ok()
+                .and_then(|g| g.as_ref().and_then(|h| h.start_menu_anchor()))
         })
     }
 

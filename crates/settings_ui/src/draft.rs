@@ -489,6 +489,20 @@ impl SettingsDraftManager {
         );
         push_bool!(
             SettingsTab::General,
+            "general.start_menu_enabled",
+            "set.start_menu_enabled_title",
+            old_c.general.start_menu_enabled,
+            new_c.general.start_menu_enabled,
+        );
+        push_bool!(
+            SettingsTab::General,
+            "general.start_menu_win_key",
+            "set.start_menu_win_key_title",
+            old_c.general.start_menu_win_key,
+            new_c.general.start_menu_win_key,
+        );
+        push_bool!(
+            SettingsTab::General,
             "general.confirm_destructive",
             "set.confirm_destructive",
             old_c.general.confirm_destructive_actions,

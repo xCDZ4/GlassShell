@@ -1,0 +1,1103 @@
+//! Persistent Start Menu preferences (`Data/Config/startmenu.json`).
+//!
+//! The file is user-editable and therefore treated as untrusted input: every loaded field is
+//! length-clamped, control characters are stripped, duplicates are dropped and lists are capped
+//! so a malformed file can never exhaust memory or inject terminal control sequences.
+//!
+//! Schema v4 keeps ONLY user-managed state: a list of manual `pages`. Each page owns its own
+//! pinned apps, tab groups and active tab. Old v1/v2 fields (`recently_added`, `known_apps`) and
+//! auto-seeded `default-*` groups are discarded on load, and v3 root `pinned`/`groups` are
+//! migrated into a single base page.
+
+use crate::json::{parse_json, to_json_string_pretty, JsonValue};
+use crate::paths;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::Path;
+
+pub const START_MENU_SCHEMA_VERSION: u32 = 4;
+pub const MAX_START_MENU_PAGES: usize = 8;
+pub const MAX_START_MENU_GROUPS: usize = 4;
+pub const MAX_START_MENU_GROUP_APPS: usize = 12;
+pub const MAX_START_MENU_GROUP_NAME_CHARS: usize = 20;
+pub const MAX_START_MENU_CUSTOM_APP_CHARS: usize = 24;
+pub const MAX_START_MENU_APP_NAME_CHARS: usize = 80;
+pub const MAX_START_MENU_LAUNCH_PATH_CHARS: usize = 512;
+pub const MAX_START_MENU_PINNED: usize = 48;
+pub const BASE_START_MENU_PAGE_ID: &str = "page-1";
+
+/// One manually-managed Start Menu page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartMenuPage {
+    pub id: String,
+    pub active_group: String,
+    pub groups: Vec<StartMenuGroup>,
+    pub pinned: Vec<StartMenuGroupApp>,
+}
+
+impl StartMenuPage {
+    fn empty(id: String) -> Self {
+        Self {
+            id,
+            active_group: String::new(),
+            groups: Vec::new(),
+            pinned: Vec::new(),
+        }
+    }
+
+    fn fresh_group_id(&self) -> String {
+        let mut n = self.groups.len() + 1;
+        loop {
+            let candidate = format!("group-{n}");
+            if !self.groups.iter().any(|g| g.id == candidate) {
+                return candidate;
+            }
+            n += 1;
+        }
+    }
+
+    fn validate_and_clamp(&mut self) {
+        let mut seen_ids: HashSet<String> = HashSet::new();
+        let mut next_auto_id = self.groups.len() + 1;
+        let mut clean_groups: Vec<StartMenuGroup> = Vec::new();
+        for group in self.groups.drain(..) {
+            if clean_groups.len() >= MAX_START_MENU_GROUPS {
+                break;
+            }
+            // Drop groups auto-seeded by old builds; groups are now user-created only.
+            if matches!(
+                group.id.as_str(),
+                "default-notes" | "default-games" | "default-photo"
+            ) {
+                continue;
+            }
+            let name = sanitize_start_menu_name(&group.name, MAX_START_MENU_GROUP_NAME_CHARS);
+            let mut id = sanitize_group_id(&group.id);
+            if id.is_empty() || !seen_ids.insert(id.clone()) {
+                loop {
+                    let candidate = format!("group-{next_auto_id}");
+                    next_auto_id += 1;
+                    if seen_ids.insert(candidate.clone()) {
+                        id = candidate;
+                        break;
+                    }
+                }
+            }
+            let mut seen_apps: HashSet<String> = HashSet::new();
+            let mut apps: Vec<StartMenuGroupApp> = Vec::new();
+            for app in group.apps {
+                if apps.len() >= MAX_START_MENU_GROUP_APPS {
+                    break;
+                }
+                let name = sanitize_start_menu_name(&app.name, MAX_START_MENU_APP_NAME_CHARS);
+                let launch_path = sanitize_start_menu_launch_path(&app.launch_path);
+                let key = format!(
+                    "{}\u{1f}{}",
+                    name.to_lowercase(),
+                    launch_path.to_lowercase()
+                );
+                if !seen_apps.insert(key) {
+                    continue;
+                }
+                apps.push(StartMenuGroupApp { name, launch_path });
+            }
+            clean_groups.push(StartMenuGroup { id, name, apps });
+        }
+        self.groups = clean_groups;
+        if self.groups.is_empty() {
+            self.active_group.clear();
+        } else if !self.groups.iter().any(|g| g.id == self.active_group) {
+            self.active_group = self
+                .groups
+                .first()
+                .map(|g| g.id.clone())
+                .unwrap_or_default();
+        }
+
+        // Pinned apps: launchable entries only, deduped by launch path (case-insensitive).
+        let mut seen_pinned: HashSet<String> = HashSet::new();
+        let mut clean_pinned: Vec<StartMenuGroupApp> = Vec::new();
+        for app in self.pinned.drain(..) {
+            if clean_pinned.len() >= MAX_START_MENU_PINNED {
+                break;
+            }
+            let name = sanitize_start_menu_name(&app.name, MAX_START_MENU_APP_NAME_CHARS);
+            let launch_path = sanitize_start_menu_launch_path(&app.launch_path);
+            if name.is_empty() || launch_path.is_empty() {
+                continue;
+            }
+            if !seen_pinned.insert(launch_path.to_lowercase()) {
+                continue;
+            }
+            clean_pinned.push(StartMenuGroupApp { name, launch_path });
+        }
+        self.pinned = clean_pinned;
+    }
+}
+
+/// Groups every tab in a tab group; persisted per page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartMenuGroup {
+    pub id: String,
+    pub name: String,
+    pub apps: Vec<StartMenuGroupApp>,
+}
+
+/// A single app inside a Start Menu tab or pinned to a page.
+///
+/// `launch_path` may be empty for custom/manual entries (no shortcut backing them).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartMenuGroupApp {
+    pub name: String,
+    pub launch_path: String,
+}
+
+/// User-managed Start Menu state persisted to `Data/Config/startmenu.json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartMenuPrefs {
+    pub schema_version: u32,
+    pub active_page: String,
+    pub pages: Vec<StartMenuPage>,
+}
+
+impl Default for StartMenuPrefs {
+    fn default() -> Self {
+        let page = StartMenuPage::empty(BASE_START_MENU_PAGE_ID.to_string());
+        Self {
+            schema_version: START_MENU_SCHEMA_VERSION,
+            active_page: page.id.clone(),
+            pages: vec![page],
+        }
+    }
+}
+
+/// Sanitizes a user-provided Start Menu tab/group name.
+pub fn sanitize_start_menu_name(raw: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    let mut prev_space = false;
+    let mut count = 0usize;
+    for ch in raw.chars() {
+        if ch.is_control() {
+            continue;
+        }
+        if ch.is_whitespace() {
+            if prev_space {
+                continue;
+            }
+            prev_space = true;
+            if count < max_chars {
+                out.push(' ');
+                count += 1;
+            }
+            continue;
+        }
+        prev_space = false;
+        if count >= max_chars {
+            continue;
+        }
+        out.push(ch);
+        count += 1;
+    }
+    out.trim().to_string()
+}
+
+/// Sanitizes a Start Menu shortcut path (must be a drive or UNC path).
+pub fn sanitize_start_menu_launch_path(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_START_MENU_LAUNCH_PATH_CHARS)
+        .collect();
+    let trim = cleaned.trim();
+    let bytes = trim.as_bytes();
+    let has_drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    let has_unc = trim.starts_with("\\\\");
+    if !has_drive && !has_unc {
+        return String::new();
+    }
+    trim.to_string()
+}
+
+fn sanitize_group_id(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(40)
+        .collect()
+}
+
+impl StartMenuPrefs {
+    /// Returns the currently selected page index (falls back to 0 if the id is stale).
+    pub fn active_page_index(&self) -> usize {
+        self.pages
+            .iter()
+            .position(|p| p.id == self.active_page)
+            .unwrap_or(0)
+    }
+
+    /// Returns the currently selected page (the base page exists after validation).
+    pub fn active_page(&self) -> &StartMenuPage {
+        &self.pages[self.active_page_index()]
+    }
+
+    pub fn active_page_mut(&mut self) -> &mut StartMenuPage {
+        let idx = self.active_page_index();
+        &mut self.pages[idx]
+    }
+
+    /// Selects the page with `id`; returns false when it does not exist.
+    pub fn set_active_page(&mut self, id: &str) -> bool {
+        if self.pages.iter().any(|p| p.id == id) {
+            self.active_page = id.to_string();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn fresh_page_id(&self) -> String {
+        let mut n = self.pages.len() + 1;
+        loop {
+            let candidate = format!("page-{n}");
+            if !self.pages.iter().any(|p| p.id == candidate) {
+                return candidate;
+            }
+            n += 1;
+        }
+    }
+
+    /// Adds a new empty manual page, activates it, and returns its id. `None` at the cap.
+    pub fn add_page(&mut self) -> Option<String> {
+        if self.pages.len() >= MAX_START_MENU_PAGES {
+            return None;
+        }
+        let id = self.fresh_page_id();
+        self.pages.push(StartMenuPage::empty(id.clone()));
+        self.active_page = id.clone();
+        self.validate_and_clamp();
+        Some(id)
+    }
+
+    pub fn validate_and_clamp(&mut self) {
+        self.schema_version = START_MENU_SCHEMA_VERSION;
+        let mut seen_ids: HashSet<String> = HashSet::new();
+        let mut next_auto_id = self.pages.len() + 1;
+        let mut clean_pages: Vec<StartMenuPage> = Vec::new();
+        for mut page in self.pages.drain(..) {
+            if clean_pages.len() >= MAX_START_MENU_PAGES {
+                break;
+            }
+            let mut id = sanitize_group_id(&page.id);
+            if id.is_empty() || !seen_ids.insert(id.clone()) {
+                loop {
+                    let candidate = format!("page-{next_auto_id}");
+                    next_auto_id += 1;
+                    if seen_ids.insert(candidate.clone()) {
+                        id = candidate;
+                        break;
+                    }
+                }
+            }
+            page.id = id;
+            page.validate_and_clamp();
+            clean_pages.push(page);
+        }
+        if clean_pages.is_empty() {
+            clean_pages.push(StartMenuPage::empty(BASE_START_MENU_PAGE_ID.to_string()));
+        }
+        self.pages = clean_pages;
+        if !self.pages.iter().any(|p| p.id == self.active_page) {
+            self.active_page = self.pages[0].id.clone();
+        }
+    }
+
+    pub fn remove_group(&mut self, id: &str) -> bool {
+        let page = self.active_page_mut();
+        let Some(idx) = page.groups.iter().position(|g| g.id == id) else {
+            return false;
+        };
+        page.groups.remove(idx);
+        if page.active_group == id {
+            page.active_group = if page.groups.is_empty() {
+                String::new()
+            } else {
+                page.groups[idx.min(page.groups.len() - 1)].id.clone()
+            };
+        }
+        self.validate_and_clamp();
+        true
+    }
+
+    /// Removes every tab in the active page's tab group widget.
+    pub fn clear_groups(&mut self) -> bool {
+        let page = self.active_page_mut();
+        if page.groups.is_empty() && page.active_group.is_empty() {
+            return false;
+        }
+        page.groups.clear();
+        page.active_group.clear();
+        true
+    }
+
+    /// Moves the group with `id` within the active page so it ends at `target_index`.
+    pub fn reorder_group(&mut self, id: &str, target_index: usize) -> bool {
+        let groups = &mut self.active_page_mut().groups;
+        let Some(from) = groups.iter().position(|g| g.id == id) else {
+            return false;
+        };
+        let target = target_index.min(groups.len().saturating_sub(1));
+        if from == target {
+            return false;
+        }
+        let group = groups.remove(from);
+        groups.insert(target, group);
+        true
+    }
+
+    /// Moves a pinned app from the active page into the group with `group_id`.
+    pub fn move_pinned_to_group(&mut self, launch_path: &str, group_id: &str) -> bool {
+        let path = sanitize_start_menu_launch_path(launch_path);
+        if path.is_empty() {
+            return false;
+        }
+        let page = self.active_page_mut();
+        let Some(pinned_idx) = page
+            .pinned
+            .iter()
+            .position(|a| a.launch_path.eq_ignore_ascii_case(&path))
+        else {
+            return false;
+        };
+        let app = page.pinned[pinned_idx].clone();
+        let Some(group_idx) = page.groups.iter().position(|g| g.id == group_id) else {
+            return false;
+        };
+        let group = &mut page.groups[group_idx];
+        if group.apps.len() >= MAX_START_MENU_GROUP_APPS {
+            return false;
+        }
+        if group
+            .apps
+            .iter()
+            .any(|a| a.launch_path.eq_ignore_ascii_case(&app.launch_path))
+        {
+            return false;
+        }
+        if group.apps.iter().any(|a| {
+            !a.launch_path.is_empty()
+                && !app.launch_path.is_empty()
+                && a.launch_path.eq_ignore_ascii_case(&app.launch_path)
+        }) {
+            return false;
+        }
+        group.apps.push(app);
+        page.pinned.remove(pinned_idx);
+        page.active_group = group_id.to_string();
+        self.validate_and_clamp();
+        true
+    }
+
+    /// Moves an app from one group's app list to another group's app list (active page).
+    pub fn move_group_app_to_group(
+        &mut self,
+        from_group_id: &str,
+        launch_path: &str,
+        to_group_id: &str,
+    ) -> bool {
+        let path = sanitize_start_menu_launch_path(launch_path);
+        if path.is_empty() || from_group_id == to_group_id {
+            return false;
+        }
+        let page = self.active_page_mut();
+        let Some(from_idx) = page.groups.iter().position(|g| g.id == from_group_id) else {
+            return false;
+        };
+        let Some(to_idx) = page.groups.iter().position(|g| g.id == to_group_id) else {
+            return false;
+        };
+        let Some(app_idx) = page.groups[from_idx]
+            .apps
+            .iter()
+            .position(|a| a.launch_path.eq_ignore_ascii_case(&path))
+        else {
+            return false;
+        };
+        if page.groups[to_idx].apps.len() >= MAX_START_MENU_GROUP_APPS {
+            return false;
+        }
+        if page.groups[to_idx]
+            .apps
+            .iter()
+            .any(|a| a.launch_path.eq_ignore_ascii_case(&path))
+        {
+            return false;
+        }
+        let app = page.groups[from_idx].apps.remove(app_idx);
+        page.groups[to_idx].apps.push(app);
+        page.active_group = to_group_id.to_string();
+        self.validate_and_clamp();
+        true
+    }
+
+    /// Adds a clean unnamed group with no apps (a single blank initial tab) to the active page.
+    pub fn add_empty_group(&mut self) -> Option<String> {
+        let page = self.active_page_mut();
+        if page.groups.len() >= MAX_START_MENU_GROUPS {
+            return None;
+        }
+        let id = page.fresh_group_id();
+        page.groups.push(StartMenuGroup {
+            id: id.clone(),
+            name: String::new(),
+            apps: Vec::new(),
+        });
+        page.active_group = id.clone();
+        self.validate_and_clamp();
+        Some(id)
+    }
+
+    /// Adds a tab group to the active page with sanitized apps and optional manual entries.
+    pub fn add_group(
+        &mut self,
+        name: &str,
+        apps: Vec<StartMenuGroupApp>,
+        first_app: Option<&str>,
+    ) -> Option<String> {
+        let page = self.active_page_mut();
+        if page.groups.len() >= MAX_START_MENU_GROUPS {
+            return None;
+        }
+        let name = sanitize_start_menu_name(name, MAX_START_MENU_GROUP_NAME_CHARS);
+        if name.is_empty() {
+            return None;
+        }
+        let mut clean_apps: Vec<StartMenuGroupApp> = apps
+            .into_iter()
+            .map(|a| StartMenuGroupApp {
+                name: sanitize_start_menu_name(&a.name, MAX_START_MENU_APP_NAME_CHARS),
+                launch_path: sanitize_start_menu_launch_path(&a.launch_path),
+            })
+            .filter(|a| !a.name.is_empty())
+            .collect();
+        if let Some(first) = first_app {
+            let clean_name = sanitize_start_menu_name(first, MAX_START_MENU_CUSTOM_APP_CHARS);
+            if !clean_name.is_empty()
+                && !clean_apps
+                    .iter()
+                    .any(|a| a.name.eq_ignore_ascii_case(&clean_name))
+            {
+                clean_apps.insert(
+                    0,
+                    StartMenuGroupApp {
+                        name: clean_name,
+                        launch_path: String::new(),
+                    },
+                );
+            }
+        }
+        if clean_apps.len() > MAX_START_MENU_GROUP_APPS {
+            clean_apps.truncate(MAX_START_MENU_GROUP_APPS);
+        }
+        let id = page.fresh_group_id();
+        page.groups.push(StartMenuGroup {
+            id: id.clone(),
+            name,
+            apps: clean_apps,
+        });
+        page.active_group = id.clone();
+        self.validate_and_clamp();
+        Some(id)
+    }
+
+    /// Renames the group with `id` (empty allowed) on the active page.
+    pub fn set_group_name(&mut self, id: &str, name: &str) -> bool {
+        let Some(group) = self
+            .active_page_mut()
+            .groups
+            .iter_mut()
+            .find(|g| g.id == id)
+        else {
+            return false;
+        };
+        group.name = sanitize_start_menu_name(name, MAX_START_MENU_GROUP_NAME_CHARS);
+        self.validate_and_clamp();
+        true
+    }
+
+    /// Toggles pinning an app on the active page. Returns `Ok(true)` when pinned, `Ok(false)`
+    /// when unpinned, `Err` at the pin limit or for invalid apps.
+    pub fn toggle_pin(&mut self, app: &StartMenuGroupApp) -> Result<bool, String> {
+        let name = sanitize_start_menu_name(&app.name, MAX_START_MENU_APP_NAME_CHARS);
+        let launch_path = sanitize_start_menu_launch_path(&app.launch_path);
+        if name.is_empty() || launch_path.is_empty() {
+            return Err("invalid app".to_string());
+        }
+        let page = self.active_page_mut();
+        if let Some(pos) = page
+            .pinned
+            .iter()
+            .position(|p| p.launch_path.eq_ignore_ascii_case(&launch_path))
+        {
+            page.pinned.remove(pos);
+            self.validate_and_clamp();
+            Ok(false)
+        } else if page.pinned.len() >= MAX_START_MENU_PINNED {
+            Err("pin limit reached".to_string())
+        } else {
+            page.pinned.push(StartMenuGroupApp { name, launch_path });
+            self.validate_and_clamp();
+            Ok(true)
+        }
+    }
+
+    pub fn is_pinned(&self, launch_path: &str) -> bool {
+        let clean = sanitize_start_menu_launch_path(launch_path);
+        !clean.is_empty()
+            && self
+                .active_page()
+                .pinned
+                .iter()
+                .any(|p| p.launch_path.eq_ignore_ascii_case(&clean))
+    }
+
+    pub fn parse_and_validate(raw: &str) -> Result<Self, String> {
+        let root = parse_json(raw)?;
+        let obj = root
+            .as_object()
+            .ok_or_else(|| "Start Menu preferences root must be a JSON object".to_string())?;
+
+        let parse_groups = |groups_val: Option<&JsonValue>| -> Vec<StartMenuGroup> {
+            let mut groups = Vec::new();
+            if let Some(arr) = groups_val.and_then(|v| v.as_array()) {
+                for gobj in arr.iter().take(MAX_START_MENU_GROUPS.saturating_mul(4)) {
+                    let Some(gobj) = gobj.as_object() else {
+                        continue;
+                    };
+                    let id = gobj
+                        .get("id")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let name = gobj
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let mut apps = Vec::new();
+                    if let Some(apps_arr) = gobj.get("apps").and_then(|v| v.as_array()) {
+                        for app in apps_arr
+                            .iter()
+                            .take(MAX_START_MENU_GROUP_APPS.saturating_mul(4))
+                        {
+                            let Some(aobj) = app.as_object() else {
+                                continue;
+                            };
+                            let aname = aobj
+                                .get("name")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            let path = aobj
+                                .get("launch_path")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            apps.push(StartMenuGroupApp {
+                                name: aname,
+                                launch_path: path,
+                            });
+                        }
+                    }
+                    groups.push(StartMenuGroup { id, name, apps });
+                }
+            }
+            groups
+        };
+
+        let parse_apps = |key: &str, cap: usize| -> Vec<StartMenuGroupApp> {
+            let mut out = Vec::new();
+            if let Some(arr) = obj.get(key).and_then(|v| v.as_array()) {
+                for item in arr.iter().take(cap.saturating_mul(4)) {
+                    let Some(aobj) = item.as_object() else {
+                        continue;
+                    };
+                    let name = aobj
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let path = aobj
+                        .get("launch_path")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    out.push(StartMenuGroupApp {
+                        name,
+                        launch_path: path,
+                    });
+                }
+            }
+            out
+        };
+
+        let mut prefs = Self {
+            schema_version: START_MENU_SCHEMA_VERSION,
+            active_page: String::new(),
+            pages: Vec::new(),
+        };
+
+        if let Some(pages_arr) = obj.get("pages").and_then(|v| v.as_array()) {
+            prefs.active_page = obj
+                .get("active_page")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            for item in pages_arr
+                .iter()
+                .take(MAX_START_MENU_PAGES.saturating_mul(2))
+            {
+                let Some(page_obj) = item.as_object() else {
+                    continue;
+                };
+                let id = page_obj
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let active_group = page_obj
+                    .get("active_group")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let groups = parse_groups(page_obj.get("groups"));
+                let mut pinned = Vec::new();
+                if let Some(arr) = page_obj.get("pinned").and_then(|v| v.as_array()) {
+                    for item in arr.iter().take(MAX_START_MENU_PINNED.saturating_mul(2)) {
+                        let Some(aobj) = item.as_object() else {
+                            continue;
+                        };
+                        let name = aobj
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let path = aobj
+                            .get("launch_path")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        pinned.push(StartMenuGroupApp {
+                            name,
+                            launch_path: path,
+                        });
+                    }
+                }
+                prefs.pages.push(StartMenuPage {
+                    id,
+                    active_group,
+                    groups,
+                    pinned,
+                });
+            }
+        } else {
+            // v1/v2/v3: single implicit page holding the legacy root fields.
+            let active_group = obj
+                .get("active_group")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let groups = parse_groups(obj.get("groups"));
+            let pinned = parse_apps("pinned", MAX_START_MENU_PINNED);
+            prefs.active_page = BASE_START_MENU_PAGE_ID.to_string();
+            prefs.pages.push(StartMenuPage {
+                id: BASE_START_MENU_PAGE_ID.to_string(),
+                active_group,
+                groups,
+                pinned,
+            });
+        }
+
+        prefs.validate_and_clamp();
+        Ok(prefs)
+    }
+
+    fn apps_to_json(apps: &[StartMenuGroupApp]) -> JsonValue {
+        let arr: Vec<JsonValue> = apps
+            .iter()
+            .map(|a| {
+                let mut app_obj = HashMap::new();
+                app_obj.insert("name".to_string(), JsonValue::String(a.name.clone()));
+                app_obj.insert(
+                    "launch_path".to_string(),
+                    JsonValue::String(a.launch_path.clone()),
+                );
+                JsonValue::Object(app_obj)
+            })
+            .collect();
+        JsonValue::Array(arr)
+    }
+
+    pub fn to_json_pretty(&self) -> String {
+        let pages_arr: Vec<JsonValue> = self
+            .pages
+            .iter()
+            .map(|page| {
+                let mut page_obj = HashMap::new();
+                page_obj.insert("id".to_string(), JsonValue::String(page.id.clone()));
+                page_obj.insert(
+                    "active_group".to_string(),
+                    JsonValue::String(page.active_group.clone()),
+                );
+                let groups_arr: Vec<JsonValue> = page
+                    .groups
+                    .iter()
+                    .map(|g| {
+                        let mut g_obj = HashMap::new();
+                        g_obj.insert("id".to_string(), JsonValue::String(g.id.clone()));
+                        g_obj.insert("name".to_string(), JsonValue::String(g.name.clone()));
+                        g_obj.insert("apps".to_string(), Self::apps_to_json(&g.apps));
+                        JsonValue::Object(g_obj)
+                    })
+                    .collect();
+                page_obj.insert("groups".to_string(), JsonValue::Array(groups_arr));
+                page_obj.insert("pinned".to_string(), Self::apps_to_json(&page.pinned));
+                JsonValue::Object(page_obj)
+            })
+            .collect();
+        let mut root = HashMap::new();
+        root.insert(
+            "schema_version".to_string(),
+            JsonValue::Number(self.schema_version as f64),
+        );
+        root.insert(
+            "active_page".to_string(),
+            JsonValue::String(self.active_page.clone()),
+        );
+        root.insert("pages".to_string(), JsonValue::Array(pages_arr));
+        to_json_string_pretty(&JsonValue::Object(root))
+    }
+
+    pub fn load_from_path(path: &Path) -> Result<Self, String> {
+        let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
+        Self::parse_and_validate(&raw)
+    }
+
+    pub fn save_to_path_atomic(&self, path: &Path, backup: Option<&Path>) -> Result<(), String> {
+        let json = self.to_json_pretty();
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, &json).map_err(|e| e.to_string())?;
+        if let Some(bak) = backup {
+            if path.exists() {
+                let _ = fs::copy(path, bak);
+            }
+        }
+        if path.exists() {
+            let _ = fs::remove_file(path);
+        }
+        fs::rename(&tmp, path).map_err(|e| e.to_string())
+    }
+
+    pub fn save_atomic(&self) -> Result<(), String> {
+        let p = paths::current_paths();
+        self.save_to_path_atomic(&p.startmenu_path(), Some(&p.startmenu_backup_path()))
+    }
+
+    /// Loads saved preferences without creating a file on disk. Corrupt files are copied aside
+    /// (`startmenu.corrupt.json`) and replaced with empty defaults in memory.
+    pub fn load_or_create() -> Self {
+        let p = paths::current_paths();
+        let path = p.startmenu_path();
+        if path.exists() {
+            match Self::load_from_path(&path) {
+                Ok(prefs) => return prefs,
+                Err(_) => {
+                    let corrupt = path.with_extension("corrupt.json");
+                    let _ = fs::copy(&path, &corrupt);
+                }
+            }
+        }
+        Self::default()
+    }
+}
+
+/// Toggles a Start Menu pin from any GlassShell surface (Dock, Launchpad, Start Menu itself)
+/// and persists `startmenu.json`. Returns the resulting pinned state.
+pub fn toggle_start_menu_pin(name: &str, launch_path: &str) -> Result<bool, String> {
+    let mut prefs = StartMenuPrefs::load_or_create();
+    let pinned = prefs.toggle_pin(&StartMenuGroupApp {
+        name: name.to_string(),
+        launch_path: launch_path.to_string(),
+    })?;
+    prefs.save_atomic()?;
+    Ok(pinned)
+}
+
+/// Returns whether `launch_path` is currently pinned to the Start Menu.
+pub fn is_start_menu_pinned(launch_path: &str) -> bool {
+    StartMenuPrefs::load_or_create().is_pinned(launch_path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app(name: &str, path: &str) -> StartMenuGroupApp {
+        StartMenuGroupApp {
+            name: name.to_string(),
+            launch_path: path.to_string(),
+        }
+    }
+
+    #[test]
+    fn default_preferences_have_one_empty_base_page() {
+        let prefs = StartMenuPrefs::default();
+        assert_eq!(prefs.schema_version, START_MENU_SCHEMA_VERSION);
+        assert_eq!(prefs.active_page, BASE_START_MENU_PAGE_ID);
+        assert_eq!(prefs.pages.len(), 1);
+        let page = prefs.active_page();
+        assert_eq!(page.id, BASE_START_MENU_PAGE_ID);
+        assert!(page.pinned.is_empty());
+        assert!(page.groups.is_empty());
+        assert!(page.active_group.is_empty());
+    }
+
+    #[test]
+    fn v3_json_migrates_root_fields_into_base_page() {
+        let v3 = r#"{
+            "active_group": "group-2",
+            "groups": [
+                { "id": "group-1", "name": "Games", "apps": [ { "name": "Blender", "launch_path": "C:\\Program Files\\Blender\\blender.exe" } ] },
+                { "id": "group-2", "name": "Media", "apps": [] }
+            ],
+            "pinned": [ { "name": "Notepad", "launch_path": "C:\\Windows\\notepad.exe" } ],
+            "schema_version": 3
+        }"#;
+        let prefs = StartMenuPrefs::parse_and_validate(v3).unwrap();
+        assert_eq!(prefs.schema_version, 4);
+        assert_eq!(prefs.active_page, BASE_START_MENU_PAGE_ID);
+        assert_eq!(prefs.pages.len(), 1);
+        let page = prefs.active_page();
+        assert_eq!(page.active_group, "group-2");
+        assert_eq!(page.groups.len(), 2);
+        assert_eq!(page.groups[0].apps.len(), 1);
+        assert_eq!(page.pinned.len(), 1);
+        assert!(prefs.to_json_pretty().contains("\"pages\""));
+    }
+
+    #[test]
+    fn v2_file_migrates_dropping_auto_groups_and_recent_fields() {
+        let v2 = r#"{
+            "schema_version": 2,
+            "recently_added": ["C:\\Windows\\notepad.exe"],
+            "known_apps": [{"name": "X", "launch_path": "C:\\x.exe"}],
+            "groups": [
+                { "id": "default-notes", "name": "Notes", "apps": [] },
+                { "id": "default-games", "name": "Games", "apps": [] },
+                { "id": "default-photo", "name": "Photo", "apps": [] },
+                { "id": "custom-1", "name": "Custom", "apps": [ { "name": "Paint", "launch_path": "C:\\Windows\\System32\\mspaint.exe" } ] }
+            ]
+        }"#;
+        let prefs = StartMenuPrefs::parse_and_validate(v2).unwrap();
+        assert_eq!(prefs.schema_version, 4);
+        let page = prefs.active_page();
+        assert_eq!(page.groups.len(), 1);
+        assert_eq!(page.groups[0].id, "custom-1");
+        assert_eq!(page.pinned.len(), 0);
+    }
+
+    #[test]
+    fn pages_roundtrip_and_clamp_limits() {
+        let mut prefs = StartMenuPrefs::default();
+        let p1 = prefs.add_page().unwrap();
+        assert_eq!(p1, "page-2");
+        assert_eq!(prefs.active_page, "page-2");
+        // page 2 tab does not appear on page 1
+        assert!(prefs.add_empty_group().is_some());
+        assert_eq!(prefs.active_page().groups.len(), 1);
+        assert!(prefs.set_active_page(BASE_START_MENU_PAGE_ID));
+        assert_eq!(prefs.active_page().groups.len(), 0);
+        assert_eq!(prefs.active_page().id, "page-1");
+        prefs.active_page_mut().pinned.push(app("P", "C:\\p.exe"));
+        assert_eq!(prefs.active_page().pinned.len(), 1);
+        let json = prefs.to_json_pretty();
+        let parsed = StartMenuPrefs::parse_and_validate(&json).unwrap();
+        assert_eq!(parsed, prefs);
+
+        // caps at MAX_START_MENU_PAGES
+        while prefs.pages.len() < MAX_START_MENU_PAGES {
+            assert!(prefs.add_page().is_some());
+        }
+        assert!(prefs.add_page().is_none());
+        assert_eq!(prefs.pages.len(), MAX_START_MENU_PAGES);
+        // active_page falls back to first page if missing
+        prefs.active_page = "missing".to_string();
+        let parsed = StartMenuPrefs::parse_and_validate(&prefs.to_json_pretty()).unwrap();
+        assert_eq!(parsed.active_page, "page-1");
+    }
+
+    #[test]
+    fn tabs_are_manual_capped_and_delete_only_active_page() {
+        let mut prefs = StartMenuPrefs::default();
+        prefs.add_page().unwrap();
+        let id1 = prefs.add_empty_group().unwrap();
+        // Deleting a tab on page 2 leaves page 1 untouched.
+        prefs.set_active_page("page-1");
+        let base_id = prefs.add_empty_group().unwrap();
+        assert_eq!(prefs.active_page().groups.len(), 1);
+        assert_eq!(prefs.active_page().groups[0].id, base_id);
+        assert!(prefs.set_active_page("page-2"));
+        assert!(prefs.remove_group(&id1));
+        assert!(prefs.active_page().groups.is_empty());
+        assert!(prefs.active_page().active_group.is_empty());
+        assert!(!prefs.remove_group("missing"));
+    }
+
+    #[test]
+    fn caps_at_four_tabs_and_removes_tabs_or_whole_group() {
+        let mut prefs = StartMenuPrefs::default();
+        let mut ids = Vec::new();
+        for _ in 0..MAX_START_MENU_GROUPS {
+            ids.push(prefs.add_empty_group().expect("within cap"));
+        }
+        assert_eq!(MAX_START_MENU_GROUPS, 4);
+        assert!(prefs.add_empty_group().is_none());
+        assert_eq!(prefs.active_page().groups.len(), 4);
+        // Remove active tab (last) -> neighbor selected.
+        let last = ids[3].clone();
+        assert!(prefs.remove_group(&last));
+        assert_eq!(prefs.active_page().groups.len(), 3);
+        assert_eq!(prefs.active_page().active_group, ids[2]);
+        // Remove inactive middle tab -> active persists.
+        assert!(prefs.remove_group(&ids[1]));
+        assert_eq!(prefs.active_page().active_group, ids[2]);
+        assert!(!prefs.remove_group("missing"));
+        assert!(prefs.clear_groups());
+        assert!(prefs.active_page().groups.is_empty());
+        assert!(prefs.active_page().active_group.is_empty());
+        assert!(!prefs.clear_groups());
+    }
+
+    #[test]
+    fn reorder_group_moves_to_target_and_ignores_invalid() {
+        let mut prefs = StartMenuPrefs::default();
+        let a = prefs.add_group("A", vec![], None).unwrap();
+        let b = prefs.add_group("B", vec![], None).unwrap();
+        let c = prefs.add_group("C", vec![], None).unwrap();
+        assert!(prefs.reorder_group(&c, 0));
+        let ids: Vec<String> = prefs
+            .active_page()
+            .groups
+            .iter()
+            .map(|g| g.id.clone())
+            .collect();
+        assert_eq!(ids, vec![c.clone(), a.clone(), b.clone()]);
+        assert!(prefs.reorder_group(&c, 99));
+        let ids: Vec<String> = prefs
+            .active_page()
+            .groups
+            .iter()
+            .map(|g| g.id.clone())
+            .collect();
+        assert_eq!(ids, vec![a.clone(), b.clone(), c.clone()]);
+        assert!(!prefs.reorder_group("missing", 0));
+        assert!(!prefs.reorder_group(&a, 0));
+    }
+
+    #[test]
+    fn add_group_with_manual_app_and_empty_name_rejected() {
+        let mut prefs = StartMenuPrefs::default();
+        let id = prefs
+            .add_group("Media", vec![], Some("Blender"))
+            .expect("group id");
+        assert_eq!(prefs.active_page().active_group, id);
+        assert_eq!(prefs.active_page().groups[0].name, "Media");
+        assert_eq!(prefs.active_page().groups[0].apps.len(), 1);
+        assert_eq!(prefs.active_page().groups[0].apps[0].name, "Blender");
+        assert!(prefs.active_page().groups[0].apps[0].launch_path.is_empty());
+        assert!(prefs.add_group("   ", vec![], None).is_none());
+    }
+
+    #[test]
+    fn empty_untitled_group_roundtrips_and_rename_trims_and_clamps() {
+        let mut prefs = StartMenuPrefs::default();
+        let id = prefs.add_empty_group().unwrap();
+        assert_eq!(prefs.active_page().active_group, id);
+        assert_eq!(prefs.active_page().groups[0].name, "");
+        let json = prefs.to_json_pretty();
+        let parsed = StartMenuPrefs::parse_and_validate(&json).unwrap();
+        assert_eq!(parsed, prefs);
+
+        assert!(prefs.set_group_name(&id, "  Mis apps  "));
+        assert_eq!(prefs.active_page().groups[0].name, "Mis apps");
+        let long = "a".repeat(MAX_START_MENU_GROUP_NAME_CHARS + 10);
+        assert!(prefs.set_group_name(&id, &long));
+        assert_eq!(
+            prefs.active_page().groups[0].name.chars().count(),
+            MAX_START_MENU_GROUP_NAME_CHARS
+        );
+        assert!(!prefs.set_group_name("missing", "x"));
+    }
+
+    #[test]
+    fn move_pinned_and_group_apps_between_tabs() {
+        let mut prefs = StartMenuPrefs::default();
+        let g1 = prefs
+            .add_group("G1", vec![app("Notepad", "C:\\Windows\\notepad.exe")], None)
+            .unwrap();
+        let g2 = prefs.add_group("G2", vec![], None).unwrap();
+        prefs
+            .active_page_mut()
+            .pinned
+            .push(app("Calc", "C:\\Windows\\calc.exe"));
+
+        assert!(prefs.move_pinned_to_group("C:\\Windows\\calc.exe", &g1));
+        assert!(!prefs.is_pinned("C:\\Windows\\calc.exe"));
+        assert_eq!(prefs.active_page().groups[0].apps.len(), 2);
+        assert_eq!(prefs.active_page().active_group, g1);
+
+        assert!(prefs.move_group_app_to_group(&g1, "C:\\Windows\\notepad.exe", &g2));
+        assert_eq!(prefs.active_page().groups[0].apps.len(), 1);
+        assert_eq!(prefs.active_page().groups[1].apps.len(), 1);
+        assert!(!prefs.move_group_app_to_group(&g2, "C:\\Windows\\notepad.exe", &g2));
+        assert!(!prefs.move_group_app_to_group("missing", "C:\\Windows\\notepad.exe", &g1));
+    }
+
+    #[test]
+    fn toggle_pin_is_scoped_to_active_page() {
+        let mut prefs = StartMenuPrefs::default();
+        assert_eq!(prefs.toggle_pin(&app("Note", "C:\\n.exe")), Ok(true));
+        assert!(prefs.is_pinned("C:\\n.exe"));
+        prefs.add_page().unwrap();
+        assert!(!prefs.is_pinned("C:\\n.exe"));
+        assert_eq!(prefs.toggle_pin(&app("Note", "C:\\n.exe")), Ok(true));
+        prefs.set_active_page("page-1");
+        assert_eq!(prefs.toggle_pin(&app("Note", "C:\\n.exe")), Ok(false));
+        assert!(!prefs.is_pinned("C:\\n.exe"));
+        assert_eq!(prefs.pages[0].pinned.len(), 0);
+        assert_eq!(prefs.pages[1].pinned.len(), 1);
+        assert_eq!(
+            prefs.toggle_pin(&app("", "C:\\n.exe")),
+            Err("invalid app".to_string())
+        );
+    }
+
+    #[test]
+    fn parse_clamps_untrusted_pages_and_groups() {
+        let raw = r#"{
+            "schema_version": 4,
+            "active_page": "page-1",
+            "pages": [
+                { "id": "page-1", "active_group": "g", "groups": [
+                    { "id": "g", "name": "  Tab\u0007  ", "apps": [] },
+                    { "id": "g", "name": "Dup", "apps": [] }
+                ], "pinned": [] },
+                { "id": "page-1", "active_group": "", "groups": [], "pinned": [] }
+            ]
+        }"#;
+        let prefs = StartMenuPrefs::parse_and_validate(raw).unwrap();
+        assert_eq!(prefs.pages.len(), 2);
+        assert_eq!(prefs.pages[0].groups.len(), 2);
+        assert_eq!(prefs.pages[0].groups[0].name, "Tab");
+        assert_ne!(prefs.pages[0].groups[0].id, prefs.pages[0].groups[1].id);
+        assert_ne!(prefs.pages[0].id, prefs.pages[1].id);
+    }
+}

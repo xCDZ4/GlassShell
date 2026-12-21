@@ -8,6 +8,7 @@ pub mod footprint;
 pub mod i18n;
 pub mod i18n_catalog;
 pub(crate) mod i18n_catalog_extra;
+pub(crate) mod i18n_catalog_startmenu;
 pub mod json;
 pub mod logging;
 pub mod meta;
@@ -16,6 +17,7 @@ pub mod preset;
 pub mod semver;
 pub mod spaces;
 pub mod spring;
+pub mod startmenu_prefs;
 pub mod topbar_modules;
 pub mod updater;
 pub mod whats_new;
@@ -50,6 +52,14 @@ pub use spaces::{
     MAX_ZONES_PER_TEMPLATE, MIN_ZONE_SPAN,
 };
 pub use spring::{Spring, SpringConfig};
+pub use startmenu_prefs::{
+    is_start_menu_pinned, sanitize_start_menu_launch_path, sanitize_start_menu_name,
+    toggle_start_menu_pin, StartMenuGroup, StartMenuGroupApp, StartMenuPage, StartMenuPrefs,
+    BASE_START_MENU_PAGE_ID, MAX_START_MENU_APP_NAME_CHARS, MAX_START_MENU_CUSTOM_APP_CHARS,
+    MAX_START_MENU_GROUPS, MAX_START_MENU_GROUP_APPS, MAX_START_MENU_GROUP_NAME_CHARS,
+    MAX_START_MENU_LAUNCH_PATH_CHARS, MAX_START_MENU_PAGES, MAX_START_MENU_PINNED,
+    START_MENU_SCHEMA_VERSION,
+};
 pub use topbar_modules::{
     ModuleVisibility, TopBarModuleEntry, TopBarModuleId, TopBarModulesConfig, TopBarZone,
     TOPBAR_MODULES_SCHEMA_VERSION,

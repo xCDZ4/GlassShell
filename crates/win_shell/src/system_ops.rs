@@ -23,7 +23,7 @@ use windows::Win32::Devices::Display::{
     DISPLAYCONFIG_TOPOLOGY_INTERNAL, QDC_DATABASE_CURRENT, QDC_ONLY_ACTIVE_PATHS,
 };
 use windows::Win32::Foundation::{
-    FreeLibrary, GlobalFree, LocalFree, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS,
+    FreeLibrary, GlobalFree, LocalFree, BOOL, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS,
     HANDLE, HLOCAL, HWND, LPARAM, NTSTATUS, POINT, WPARAM,
 };
 use windows::Win32::Graphics::Dxgi::{
@@ -63,7 +63,8 @@ use windows::Win32::System::Registry::{
     KEY_WRITE, REG_BINARY, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 use windows::Win32::System::RemoteDesktop::{
-    WTSRegisterSessionNotification, WTSUnRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
+    WTSDisconnectSession, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
+    NOTIFY_FOR_THIS_SESSION, WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION,
 };
 use windows::Win32::System::Shutdown::{
     ExitWindowsEx, LockWorkStation, EWX_LOGOFF, SHUTDOWN_REASON,
@@ -831,6 +832,8 @@ pub enum WinXAction {
     RunDialog,
     ShowDesktop,
     LockScreen,
+    SignOut,
+    SwitchUser,
     Sleep,
     Restart,
     Shutdown,
@@ -870,6 +873,12 @@ impl WinXAction {
             Self::LockScreen => unsafe {
                 let _ = LockWorkStation();
             },
+            Self::SignOut => {
+                let _ = execute_sign_out();
+            }
+            Self::SwitchUser => {
+                let _ = execute_switch_user();
+            }
             Self::Sleep => {
                 let _ = execute_sleep();
             }
@@ -4643,6 +4652,11 @@ pub fn execute_hibernate() -> bool {
 
 pub fn execute_sign_out() -> bool {
     unsafe { ExitWindowsEx(EWX_LOGOFF, SHUTDOWN_REASON(0)).is_ok() }
+}
+
+/// Switches to another user by disconnecting (not signing out) the current local session.
+pub fn execute_switch_user() -> bool {
+    unsafe { WTSDisconnectSession(WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, BOOL(0)).is_ok() }
 }
 
 /// Checks dynamically whether the current process has Windows Package Identity

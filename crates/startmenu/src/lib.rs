@@ -1779,9 +1779,10 @@ impl StartMenuState {
                 .iter()
                 .map(|(action, rect)| {
                     let label = match action {
-                        PowerAction::Sleep => lang.t("power.sleep"),
+                        PowerAction::SignOut => lang.t("power.sign_out"),
+                        PowerAction::Lock => lang.t("power.lock"),
+                        PowerAction::SwitchUser => lang.t("power.switch_user"),
                         PowerAction::ShutDown => lang.t("power.shut_down"),
-                        PowerAction::Restart => lang.t("power.restart"),
                     };
                     PowerMenuItemView {
                         action: *action,
@@ -2678,9 +2679,10 @@ pub fn show_start_menu_themed(
         // Power actions run only after the menu surface/backdrop are fully torn down.
         if let Some(power) = pending_power {
             match power {
-                PowerAction::Sleep => WinXAction::Sleep.execute(),
+                PowerAction::SignOut => WinXAction::SignOut.execute(),
+                PowerAction::Lock => WinXAction::LockScreen.execute(),
+                PowerAction::SwitchUser => WinXAction::SwitchUser.execute(),
                 PowerAction::ShutDown => WinXAction::Shutdown.execute(),
-                PowerAction::Restart => WinXAction::Restart.execute(),
             }
         }
         result

@@ -7327,6 +7327,18 @@ pub(crate) const EXTRA_CATALOG: &[ExtraEntry] = &[
         ],
     ),
     (
+        "power.switch_user",
+        [
+            "Switch User", "Змінити користувача", "Сменить пользователя", "تبديل المستخدم",
+            "Превключване на потребител", "切换用户", "切換使用者", "Přepnout uživatele",
+            "Gebruiker wisselen", "Changer d'utilisateur", "Benutzer wechseln", "Αλλαγή χρήστη",
+            "Felhasználó váltása", "Cambia utente", "ユーザーの切り替え", "사용자 전환",
+            "Przełącz użytkownika", "Trocar usuário", "Mudar de utilizador",
+            "Prepnúť používateľa", "Cambiar de usuario", "Byt användare",
+            "สลับผู้ใช้", "Kullanıcı Değiştir", "Chuyển người dùng",
+        ],
+    ),
+    (
         "power.restart",
         [
             "Restart", "Перезапуск", "Перезагрузка", "إعادة التشغيل",

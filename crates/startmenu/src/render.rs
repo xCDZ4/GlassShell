@@ -14,8 +14,8 @@ use crate::model::{PowerAction, Rect};
 use crate::view::*;
 use glass_gfx::{
     color_with_alpha, draw_glass_surface, draw_specular_rim, draw_taskbar_glass,
-    draw_vec_chevron_left, draw_vec_chevron_right, draw_vec_moon, draw_vec_power,
-    draw_vec_restart_arrow, draw_vec_search, FontWeight, GfxSurface, GlassSurfaceLevel, TextAlign,
+    draw_vec_chevron_left, draw_vec_chevron_right, draw_vec_lock, draw_vec_power, draw_vec_refresh,
+    draw_vec_search, draw_vec_sign_out, FontWeight, GfxSurface, GlassSurfaceLevel, TextAlign,
 };
 use windows::core::Result;
 use windows::Foundation::Numerics::Matrix3x2;
@@ -1079,21 +1079,29 @@ unsafe fn draw_power_menu(
                 color_with_alpha(tokens.text, 0.85 * alpha)
             };
             let icon = match item.action {
-                PowerAction::Sleep => draw_vec_moon(
+                PowerAction::SignOut => draw_vec_sign_out(
                     surface,
                     item.rect.left + 18.0,
                     item.rect.center_y(),
                     13.0,
                     icon_c,
+                ),
+                PowerAction::Lock => draw_vec_lock(
+                    surface,
+                    item.rect.left + 18.0,
+                    item.rect.center_y(),
+                    13.0,
+                    icon_c,
+                ),
+                PowerAction::SwitchUser => draw_vec_refresh(
+                    surface,
+                    item.rect.left + 18.0,
+                    item.rect.center_y(),
+                    13.0,
+                    icon_c,
+                    0.0,
                 ),
                 PowerAction::ShutDown => draw_vec_power(
-                    surface,
-                    item.rect.left + 18.0,
-                    item.rect.center_y(),
-                    13.0,
-                    icon_c,
-                ),
-                PowerAction::Restart => draw_vec_restart_arrow(
                     surface,
                     item.rect.left + 18.0,
                     item.rect.center_y(),

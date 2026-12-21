@@ -119,15 +119,17 @@ pub const QUICK_LINKS: [QuickLinkKind; 8] = [
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PowerAction {
-    Sleep,
+    SignOut,
+    Lock,
+    SwitchUser,
     ShutDown,
-    Restart,
 }
 
-pub const POWER_ACTIONS: [PowerAction; 3] = [
-    PowerAction::Sleep,
+pub const POWER_ACTIONS: [PowerAction; 4] = [
+    PowerAction::SignOut,
+    PowerAction::Lock,
+    PowerAction::SwitchUser,
     PowerAction::ShutDown,
-    PowerAction::Restart,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -494,7 +496,7 @@ pub fn compute_layout(inp: &LayoutInput) -> StartMenuLayout {
 
     // Power menu popover above the power button.
     let power_menu = if inp.power_menu_open {
-        let w = 164.0;
+        let w = 204.0;
         let item_h = 32.0;
         let pad = 6.0;
         let h = pad * 2.0 + item_h * POWER_ACTIONS.len() as f32;
@@ -1216,11 +1218,17 @@ mod tests {
         pinp.power_menu_open = true;
         let pl = compute_layout(&pinp);
         let pm = pl.power_menu.as_ref().unwrap();
-        let (_, first) = pm.items[0];
-        assert_eq!(
-            hit_test(&pl, 0.0, true, first.center_x(), first.center_y()),
-            Hit::PowerItem(PowerAction::Sleep)
-        );
+        assert_eq!(pm.items.len(), 4);
+        for (idx, (action, rect)) in pm.items.iter().enumerate() {
+            assert_eq!(
+                hit_test(&pl, 0.0, true, rect.center_x(), rect.center_y()),
+                Hit::PowerItem(*action)
+            );
+            if idx > 0 {
+                let prev = pm.items[idx - 1].1;
+                assert!(rect.top >= prev.bottom);
+            }
+        }
         assert!(pm.panel.bottom <= pl.power_rect.top);
         assert!(pm.panel.left >= pl.card.left);
         assert!(pm.panel.right <= pl.card.right);

@@ -1771,7 +1771,9 @@ fn main() {
                                         }
                                     },
                                 );
+                                dock.set_start_menu_open(true);
                                 let res = show_start_menu_themed(&theme, lang, anchor);
+                                dock.set_start_menu_open(false);
                                 if res.outcome == StartMenuOutcome::OpenLaunchpad {
                                     push_cmd(ShellCommand::OpenLaunchpad);
                                 }
@@ -2462,13 +2464,13 @@ fn main() {
             let topbar_anim =
                 !power_paused && topbar.as_ref().map(|tb| tb.is_animating()).unwrap_or(false);
             let dock_anim = !power_paused && dock.is_animating();
-            let is_anim = dock_anim || topbar_anim;
+            let is_anim = topbar_anim;
             let want_eco = should_enable_eco_qos(
                 session_locked,
                 display_off,
                 on_battery,
                 battery_saver,
-                is_anim,
+                is_anim || dock_anim,
             );
             if last_eco_qos != Some(want_eco) {
                 let _ = set_process_eco_qos(want_eco);
@@ -2502,17 +2504,13 @@ fn main() {
                 if quit_requested {
                     break;
                 }
-                if dock.is_animating() {
-                    dock.step_frame();
-                }
                 if let Some(ref tb) = topbar {
                     if tb.is_animating() {
                         tb.step_frame();
                     }
                 }
-                let still_anim = !power_paused
-                    && (dock.is_animating()
-                        || topbar.as_ref().map(|tb| tb.is_animating()).unwrap_or(false));
+                let still_anim =
+                    !power_paused && topbar.as_ref().map(|tb| tb.is_animating()).unwrap_or(false);
                 if still_anim {
                     glass_gfx::wait_for_vblank_or_fallback();
                 }

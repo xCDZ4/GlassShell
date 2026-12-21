@@ -60,6 +60,7 @@ const TIMER_AUTOHIDE_ID: usize = 88;
 const TIMER_REVEAL_ID: usize = 89;
 const TIMER_PREVIEW_SHOW_ID: usize = 90;
 const TIMER_WATCHDOG_ID: usize = 91;
+const TIMER_FRAME_ID: usize = 92;
 const TIMER_BACKDROP_SETTLE_ID: usize = 93;
 const TIMER_DRAG_ACTIVATE_ID: usize = 94;
 const DRAG_HOVER_ACTIVATE_MS: u32 = 380;
@@ -282,6 +283,30 @@ pub fn should_dock_reserve_work_area(cfg: &DockConfig) -> bool {
     cfg.enabled && cfg.reserve_work_area && !cfg.auto_hide && !cfg.auto_hide_maximized
 }
 
+#[allow(clippy::too_many_arguments)]
+fn dock_should_be_visible(
+    cfg: &DockConfig,
+    has_maximized_or_overlapping: bool,
+    on_desktop: bool,
+    tracking_mouse: bool,
+    edge_revealed: bool,
+    drag_active: bool,
+    menu_open: bool,
+    start_menu_open: bool,
+    preview_hover: bool,
+) -> bool {
+    let auto_hide_active =
+        cfg.auto_hide || (cfg.auto_hide_maximized && has_maximized_or_overlapping);
+    !auto_hide_active
+        || (cfg.always_show_on_desktop && on_desktop && !has_maximized_or_overlapping)
+        || tracking_mouse
+        || edge_revealed
+        || drag_active
+        || menu_open
+        || start_menu_open
+        || preview_hover
+}
+
 struct DockHostState {
     dock_hwnd: HWND,
     backdrop_hwnd: HWND,
@@ -319,6 +344,8 @@ struct DockHostState {
     reorder_dragging: bool,
     reorder_moved: bool,
     menu_open: bool,
+    start_menu_open: bool,
+    frame_timer_armed: bool,
     dock_slid_hidden: bool,
     dock_window_visible: bool,
     backdrop_shown: bool,
@@ -390,12 +417,35 @@ impl DockHostState {
         self.last_cache_prune = Instant::now();
     }
 
+    fn request_frame(&mut self) {
+        if !self.frame_timer_armed {
+            unsafe {
+                let _ = SetTimer(self.dock_hwnd, TIMER_FRAME_ID, 15, None);
+            }
+            self.frame_timer_armed = true;
+        }
+    }
+
+    fn disarm_frame_timer(&mut self) {
+        if self.frame_timer_armed {
+            unsafe {
+                let _ = KillTimer(self.dock_hwnd, TIMER_FRAME_ID);
+            }
+            self.frame_timer_armed = false;
+        }
+    }
+
+    fn request_redraw(&mut self) {
+        self.needs_render = true;
+        self.request_frame();
+    }
+
     fn mark_animating(&mut self) {
         if !self.animating {
             self.last_frame = Instant::now();
         }
         self.animating = true;
-        self.needs_render = true;
+        self.request_redraw();
     }
 
     fn cancel_reorder_drag(&mut self, commit: bool) {
@@ -549,7 +599,7 @@ impl DockHostState {
                     .unwrap_or(false)
                 {
                     self.renderer.clear_gpu_bitmaps();
-                    self.needs_render = true;
+                    self.request_redraw();
                 }
             }
 
@@ -720,7 +770,7 @@ impl DockHostState {
         }
         self.last_pill_rect_px = (0, 0, 0, 0);
         self.last_pill_radius_px = 0;
-        self.needs_render = true;
+        self.request_redraw();
     }
 
     fn effective_blur_enabled(&self) -> bool {
@@ -1198,7 +1248,7 @@ impl DockHostState {
         if let Some(ref preview) = self.preview {
             preview.show_for_windows(&target_id, &wins, ax, ay);
             self.model.preview_visible = preview.is_visible();
-            self.needs_render = true;
+            self.request_redraw();
         }
     }
 
@@ -1300,6 +1350,14 @@ impl DockHostState {
     /// - Fullscreen game / F11 / video -> everything hidden (including bottom edge trigger)
     /// - Desktop (Win+D / wallpaper focus / all windows minimized) -> ALWAYS visible (when enabled)
     /// - Maximized or overlapping window (or auto_hide=true) -> smoothly slides off-screen, reappears on bottom edge hover or Desktop drag-drop
+    fn set_start_menu_open(&mut self, open: bool) {
+        if self.start_menu_open == open {
+            return;
+        }
+        self.start_menu_open = open;
+        self.evaluate_auto_hide();
+    }
+
     fn evaluate_auto_hide(&mut self) {
         if self.model.is_fullscreen_hidden || !self.model.config.dock.enabled {
             self.arm_edge_trigger(false);
@@ -1316,6 +1374,9 @@ impl DockHostState {
                 cb.set_visible(false);
             }
             self.cancel_backdrop_recreate();
+            self.disarm_frame_timer();
+            self.animating = false;
+            self.needs_render = false;
             unsafe {
                 let _ = KillTimer(self.dock_hwnd, TIMER_AUTOHIDE_ID);
                 let _ = ShowWindow(self.dock_hwnd, SW_HIDE);
@@ -1331,18 +1392,17 @@ impl DockHostState {
             .map(|p| p.is_cursor_over_preview())
             .unwrap_or(false);
 
-        let auto_hide_active =
-            cfg.auto_hide || (cfg.auto_hide_maximized && self.has_maximized_or_overlapping);
-
-        let should_be_visible = !auto_hide_active
-            || (cfg.always_show_on_desktop
-                && self.on_desktop
-                && !self.has_maximized_or_overlapping)
-            || self.tracking_mouse
-            || self.edge_revealed
-            || self.drag_active
-            || self.menu_open
-            || preview_hover;
+        let should_be_visible = dock_should_be_visible(
+            cfg,
+            self.has_maximized_or_overlapping,
+            self.on_desktop,
+            self.tracking_mouse,
+            self.edge_revealed,
+            self.drag_active,
+            self.menu_open,
+            self.start_menu_open,
+            preview_hover,
+        );
 
         if should_be_visible {
             self.arm_edge_trigger(false);
@@ -1377,7 +1437,7 @@ impl DockHostState {
                             .unwrap_or(false)
                         {
                             self.renderer.clear_gpu_bitmaps();
-                            self.needs_render = true;
+                            self.request_redraw();
                         }
                     }
                     unsafe {
@@ -3372,6 +3432,20 @@ unsafe fn dock_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPAR
                         }
                     }
                 });
+            } else if wparam.0 == TIMER_FRAME_ID {
+                HOST.with(|cell| {
+                    if let Ok(mut guard) = cell.try_borrow_mut() {
+                        if let Some(host) = guard.as_mut() {
+                            if host.dock_hwnd == hwnd {
+                                host.render_step();
+                                if !host.animating && !host.needs_render {
+                                    let _ = KillTimer(host.dock_hwnd, TIMER_FRAME_ID);
+                                    host.frame_timer_armed = false;
+                                }
+                            }
+                        }
+                    }
+                });
             } else if wparam.0 == TIMER_PREVIEW_SHOW_ID {
                 let _ = KillTimer(hwnd, TIMER_PREVIEW_SHOW_ID);
                 HOST.with(|cell| {
@@ -3932,6 +4006,8 @@ impl DockController {
                 reorder_dragging: false,
                 reorder_moved: false,
                 menu_open: false,
+                start_menu_open: false,
+                frame_timer_armed: false,
                 dock_slid_hidden: false,
                 dock_window_visible: false,
                 backdrop_shown: false,
@@ -4026,11 +4102,11 @@ impl DockController {
         })
     }
 
-    pub fn step_frame(&self) {
+    pub fn set_start_menu_open(&self, open: bool) {
         HOST.with(|c| {
             if let Ok(mut guard) = c.try_borrow_mut() {
                 if let Some(host) = guard.as_mut() {
-                    host.render_step();
+                    host.set_start_menu_open(open);
                 }
             }
         });
@@ -4094,6 +4170,7 @@ impl Drop for DockController {
             let _ = KillTimer(self.hwnd, TIMER_AUTOHIDE_ID);
             let _ = KillTimer(self.hwnd, TIMER_PREVIEW_SHOW_ID);
             let _ = KillTimer(self.hwnd, TIMER_WATCHDOG_ID);
+            let _ = KillTimer(self.hwnd, TIMER_FRAME_ID);
             let _ = KillTimer(self.hwnd, TIMER_BACKDROP_SETTLE_ID);
             if !self.hwnd.0.is_null() {
                 let _ = RevokeDragDrop(self.hwnd);
@@ -4261,5 +4338,45 @@ mod tests {
         assert!(tx_fs.clear_slid_hidden);
         assert!(tx_fs.force_edge_reveal);
         assert!(!tx_fs.show_immediately);
+    }
+
+    #[test]
+    fn start_menu_open_keeps_auto_hide_dock_visible() {
+        let cfg = DockConfig::default();
+        let visible = |on_desktop, overlapped, start_menu_open, tracking, edge, drag, menu| {
+            dock_should_be_visible(
+                &cfg,
+                overlapped,
+                on_desktop,
+                tracking,
+                edge,
+                drag,
+                menu,
+                start_menu_open,
+                false,
+            )
+        };
+        assert!(!visible(false, false, false, false, false, false, false));
+        assert!(!visible(false, true, false, false, false, false, false));
+        assert!(visible(true, false, false, false, false, false, false));
+        assert!(!visible(true, true, false, false, false, false, false));
+        assert!(visible(false, true, true, false, false, false, false));
+        assert!(visible(false, false, false, true, false, false, false));
+        assert!(visible(false, false, false, false, true, false, false));
+
+        let mut no_auto_hide = cfg.clone();
+        no_auto_hide.auto_hide = false;
+        no_auto_hide.auto_hide_maximized = false;
+        assert!(dock_should_be_visible(
+            &no_auto_hide,
+            true,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+        ));
     }
 }

@@ -237,6 +237,15 @@ fn push_cmd(cmd: ShellCommand) {
     });
 }
 
+struct DockStartMenuOpenGuard<'a> {
+    dock: &'a DockController,
+}
+
+impl Drop for DockStartMenuOpenGuard<'_> {
+    fn drop(&mut self) {
+        self.dock.set_start_menu_open(false);
+    }
+}
 unsafe extern "system" fn win_event_callback(
     hook: HWINEVENTHOOK,
     event: u32,
@@ -1772,6 +1781,7 @@ fn main() {
                                     },
                                 );
                                 dock.set_start_menu_open(true);
+                                let _dock_menu_guard = DockStartMenuOpenGuard { dock: &dock };
                                 let below = dock.start_menu_below_hwnd();
                                 let res = show_start_menu_themed(
                                     &theme,
@@ -1785,7 +1795,6 @@ fn main() {
                                     config.start_menu.height = h;
                                     let _ = config.save();
                                 }
-                                dock.set_start_menu_open(false);
                                 if res.outcome == StartMenuOutcome::OpenLaunchpad {
                                     push_cmd(ShellCommand::OpenLaunchpad);
                                 }

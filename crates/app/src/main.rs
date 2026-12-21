@@ -237,6 +237,19 @@ fn push_cmd(cmd: ShellCommand) {
     });
 }
 
+fn queue_open_start_menu_once() {
+    CMD_QUEUE.with(|q| {
+        if let Ok(mut guard) = q.try_borrow_mut() {
+            if !guard
+                .iter()
+                .any(|c| matches!(c, ShellCommand::OpenStartMenu))
+            {
+                guard.push_back(ShellCommand::OpenStartMenu);
+            }
+        }
+    });
+}
+
 struct DockStartMenuOpenGuard<'a> {
     dock: &'a DockController,
 }
@@ -246,6 +259,7 @@ impl Drop for DockStartMenuOpenGuard<'_> {
         self.dock.set_start_menu_open(false);
     }
 }
+
 unsafe extern "system" fn win_event_callback(
     hook: HWINEVENTHOOK,
     event: u32,
@@ -1332,6 +1346,10 @@ fn main() {
             DockAction::OpenStartMenu => {
                 if glass_startmenu::is_start_menu_open() {
                     glass_startmenu::close_active_start_menu();
+                } else if IN_SETTINGS_MODAL.load(Ordering::Acquire) {
+                    if glass_settings_ui::request_close_settings_window() {
+                        queue_open_start_menu_once();
+                    }
                 } else if !glass_gfx::was_recently_dismissed_outside(250) {
                     push_cmd(ShellCommand::OpenStartMenu);
                 }

@@ -4385,6 +4385,23 @@ unsafe fn settings_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     }
 }
 
+/// Requests the open Settings window to close like its X button.
+/// Returns `true` only when closing started immediately (no pending confirmation).
+pub fn request_close_settings_window() -> bool {
+    SET_ST.with(|c| {
+        if let Ok(mut guard) = c.try_borrow_mut() {
+            if let Some(st) = guard.as_mut() {
+                st.request_close();
+                if !st.closed {
+                    st.render();
+                }
+                return st.closed;
+            }
+        }
+        false
+    })
+}
+
 pub fn show_settings_window(initial: AppConfig) -> SettingsOutcome {
     show_settings_window_tab(initial, SettingsTab::General)
 }

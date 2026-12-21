@@ -602,6 +602,31 @@ pub fn scroll_thumb(layout: &StartMenuLayout, scroll_y: f32) -> Option<(Rect, Re
     Some((track, thumb))
 }
 
+/// Returns the target page when a wheel tick lands on the page pager controls.
+/// Wheel up goes to the previous page, wheel down to the next, wrapping like the arrows.
+pub fn pager_wheel_page(
+    layout: &StartMenuLayout,
+    x: f32,
+    y: f32,
+    delta_rows: f32,
+    pages: usize,
+    current_page: usize,
+) -> Option<usize> {
+    if !layout.show_pager || pages <= 1 || delta_rows == 0.0 {
+        return None;
+    }
+    let over = layout.pager.prev_rect.contains(x, y)
+        || layout.pager.next_rect.contains(x, y)
+        || layout.dots.iter().any(|d| d.rect.contains(x, y))
+        || layout.pager.text_rect.is_some_and(|r| r.contains(x, y));
+    if !over {
+        return None;
+    }
+    let step: isize = if delta_rows > 0.0 { -1 } else { 1 };
+    let current = current_page.min(pages - 1) as isize;
+    Some((current + step).rem_euclid(pages as isize) as usize)
+}
+
 /// Pure insert slot (0..=tabs.len()) for dragging a tab to cursor `(x, y)`.
 /// Picks the row nearest vertically, then the first tab whose center is right of `x`.
 pub fn tab_insert_slot(tabs: &[TabGeom], x: f32, y: f32) -> usize {
@@ -750,6 +775,10 @@ mod tests {
         assert!(l.pager.text_rect.is_none());
         assert_eq!(l.tiles.len(), 30);
         assert!(l.pager.prev_rect.width() == 0.0 && l.pager.next_rect.width() == 0.0);
+        assert_eq!(
+            pager_wheel_page(&l, l.card.center_x(), l.card.center_y(), -1.0, 3, 0),
+            None
+        );
 
         let mut inp = base_input();
         inp.list_len = 5;
@@ -835,6 +864,55 @@ mod tests {
         let last_main_right = l.tiles[GRID_COLS - 1].rect.right;
         let last_tab_right = l.tab_tiles[GRID_COLS - 1].rect.right;
         assert!((last_main_right - last_tab_right).abs() < 0.01);
+    }
+
+    #[test]
+    fn pager_wheel_changes_page_only_over_pager_controls() {
+        let mut inp = base_input();
+        inp.list_len = 5;
+        inp.page_count = 3;
+        inp.page = 0;
+        let l = compute_layout(&inp);
+        let dot = l.dots[0].rect;
+        assert_eq!(
+            pager_wheel_page(&l, dot.center_x(), dot.center_y(), 1.0, 3, 0),
+            Some(2)
+        );
+        assert_eq!(
+            pager_wheel_page(&l, dot.center_x(), dot.center_y(), -1.0, 3, 0),
+            Some(1)
+        );
+        let next = l.pager.next_rect;
+        assert_eq!(
+            pager_wheel_page(&l, next.center_x(), next.center_y(), 1.0, 3, 2),
+            Some(1)
+        );
+        assert_eq!(
+            pager_wheel_page(&l, next.center_x(), next.center_y(), -1.0, 3, 2),
+            Some(0)
+        );
+        assert_eq!(
+            pager_wheel_page(&l, l.card.center_x(), l.card.center_y(), -1.0, 3, 0),
+            None
+        );
+        assert_eq!(
+            pager_wheel_page(&l, dot.center_x(), dot.center_y(), 0.0, 3, 0),
+            None
+        );
+
+        inp.page_count = 8;
+        let l = compute_layout(&inp);
+        let label = l.pager.text_rect.expect("compact page label");
+        assert_eq!(
+            pager_wheel_page(&l, label.center_x(), label.center_y(), -1.0, 8, 7),
+            Some(0)
+        );
+        inp.searching = true;
+        let l = compute_layout(&inp);
+        assert_eq!(
+            pager_wheel_page(&l, label.center_x(), label.center_y(), -1.0, 8, 0),
+            None
+        );
     }
 
     #[test]

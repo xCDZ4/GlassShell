@@ -1462,6 +1462,17 @@ impl StartMenuState {
 
     fn handle_wheel(&mut self, x: f32, y: f32, delta_rows: f32) {
         let calc = self.compute_view();
+        if let Some(target) = pager_wheel_page(
+            &calc.layout,
+            x,
+            y,
+            delta_rows,
+            self.prefs.pages.len(),
+            calc.page,
+        ) {
+            self.goto_page(target as isize);
+            return;
+        }
         let l = &calc.layout;
         if l.card.contains(x, y) {
             let target = self.scroll_y - delta_rows * 60.0;

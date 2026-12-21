@@ -1153,7 +1153,8 @@ unsafe fn draw_power_menu(
 }
 
 /// Floating drag ghost, centered on the cursor with a slight upward offset so it never
-/// covers the pointer. App drags paint a mini tile; tab drags paint a pill. Paint only.
+/// covers the pointer. App drags paint only icon + label (no box); tab drags paint a pill.
+/// Paint only.
 unsafe fn draw_drag_ghost(
     surface: &GfxSurface,
     tokens: &glass_gfx::DesignTokens,
@@ -1194,15 +1195,17 @@ unsafe fn draw_drag_ghost(
         let left = (g.x - w * 0.5).clamp(4.0, (window_w - w - 4.0).max(4.0));
         let top = (g.y - h * 0.5 - 14.0).clamp(4.0, (window_h - h - 4.0).max(4.0));
         let rect = Rect::xywh(left, top, w, h);
-        // Soft drop shadow.
-        fill_rr(
-            surface,
-            Rect::xywh(rect.left + 1.0, rect.top + 3.0, w, h),
-            radius,
-            rgb(0.0, 0.0, 0.0, 0.22 * a),
-        );
-        fill_rr(surface, rect, radius, bg);
-        stroke_rr(surface, rect, radius, border_c, 1.0);
+        if g.is_tab {
+            // Soft drop shadow.
+            fill_rr(
+                surface,
+                Rect::xywh(rect.left + 1.0, rect.top + 3.0, w, h),
+                radius,
+                rgb(0.0, 0.0, 0.0, 0.22 * a),
+            );
+            fill_rr(surface, rect, radius, bg);
+            stroke_rr(surface, rect, radius, border_c, 1.0);
+        }
         if g.is_tab {
             if !g.label.is_empty() {
                 draw_text_centered(

@@ -17,7 +17,7 @@ pub const MIN_CARD_W: f32 = 520.0;
 pub const MAX_CARD_W: f32 = 1400.0;
 pub const MIN_CARD_H: f32 = 500.0;
 pub const MAX_CARD_H: f32 = 1000.0;
-const LEFT_COL_RATIO: f32 = 0.64;
+pub const RIGHT_COL_W: f32 = 230.4;
 pub const LEFT_PAD_L: f32 = 26.0;
 pub const LEFT_PAD_R: f32 = 22.0;
 pub const RIGHT_PAD_X: f32 = 16.0;
@@ -308,8 +308,8 @@ pub fn compute_layout(inp: &LayoutInput) -> StartMenuLayout {
     };
     let card_w = (window_w - CARD_X * 2.0).max(1.0);
     let card_h = (window_h - CARD_Y - CARD_BOTTOM_MARGIN).max(1.0);
-    let left_col_w = card_w * LEFT_COL_RATIO;
-    let right_col_w = card_w - left_col_w;
+    let left_col_w = (card_w - RIGHT_COL_W).max(1.0);
+    let right_col_w = RIGHT_COL_W.min(card_w);
     let card = Rect::xywh(CARD_X, CARD_Y, card_w, card_h);
     let left_col = Rect::xywh(CARD_X, CARD_Y, left_col_w, card_h);
     let divider_x = CARD_X + left_col_w;
@@ -1038,7 +1038,14 @@ mod tests {
             ys.dedup();
             ys.len()
         };
-        assert!(visible_rows(&big) > visible_rows(&base));
+        let mut tall_inp = base_input();
+        tall_inp.list_len = 30;
+        tall_inp.window_h = 1000.0;
+        let tall = compute_layout(&tall_inp);
+        let mut short_inp = base_input();
+        short_inp.list_len = 30;
+        let short = compute_layout(&short_inp);
+        assert!(visible_rows(&tall) > visible_rows(&short));
         assert_eq!(window_size_for_card(640.0, 590.0), (672.0, 644.0));
         assert_eq!(clamp_card_size(10.0, 9999.0), (MIN_CARD_W, MAX_CARD_H));
 
@@ -1058,6 +1065,33 @@ mod tests {
             resize_edge_at(&base, base.card.left + 2.0, base.card.top + 2.0, true),
             None
         );
+    }
+
+    #[test]
+    fn right_column_keeps_fixed_width_when_card_resizes() {
+        let mut inp = base_input();
+        inp.list_len = 3;
+        let base = compute_layout(&inp);
+        let right_w = |l: &StartMenuLayout| l.card.right - l.divider_x;
+        assert!((right_w(&base) - RIGHT_COL_W).abs() < 0.01);
+        let ql_base = base.quick_links[0].rect.width();
+        let name_base = base.user_name.width();
+
+        inp.window_w = 1000.0;
+        let wide = compute_layout(&inp);
+        assert!((right_w(&wide) - RIGHT_COL_W).abs() < 0.01);
+        assert!((wide.divider_x - wide.left_col.right).abs() < 0.01);
+        assert!(wide.left_col.width() > base.left_col.width() + 300.0);
+        assert!((wide.quick_links[0].rect.width() - ql_base).abs() < 0.01);
+        assert!((wide.user_name.width() - name_base).abs() < 0.01);
+        assert!((wide.power_cx - (wide.divider_x + RIGHT_COL_W * 0.5)).abs() < 0.01);
+
+        inp.window_w = MIN_CARD_W + CARD_X * 2.0;
+        let min = compute_layout(&inp);
+        assert!((right_w(&min) - RIGHT_COL_W).abs() < 0.01);
+        assert!((min.quick_links[0].rect.width() - ql_base).abs() < 0.01);
+        assert!(min.tiles.iter().all(|t| t.rect.width() > 40.0));
+        assert!(min.tiles.iter().all(|t| t.rect.right <= min.divider_x));
     }
 
     #[test]

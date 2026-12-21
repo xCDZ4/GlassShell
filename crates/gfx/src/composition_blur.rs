@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use windows::core::{
     implement, interface, IUnknown, IUnknown_Vtbl, Interface, Result, GUID, HRESULT, HSTRING,
     PCWSTR,
@@ -14,7 +14,7 @@ use windows::Graphics::Effects::{
     IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectSource_Impl, IGraphicsEffect_Impl,
 };
 use windows::System::DispatcherQueueController;
-use windows::Win32::Foundation::{BOOL, E_FAIL, E_INVALIDARG, HWND};
+use windows::Win32::Foundation::{BOOL, E_FAIL, E_INVALIDARG, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_BORDER_MODE_HARD;
 use windows::Win32::Graphics::Direct2D::{
     CLSID_D2D1GaussianBlur, D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED,
@@ -22,11 +22,17 @@ use windows::Win32::Graphics::Direct2D::{
 use windows::Win32::Graphics::Dwm::{
     DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWINDOWATTRIBUTE,
 };
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::Win32::System::WinRT::{
     CreateDispatcherQueueController, DispatcherQueueOptions, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT,
 };
 use windows::Win32::UI::Controls::MARGINS;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassExW, SetWindowPos, SWP_NOACTIVATE,
+    SWP_SHOWWINDOW, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+};
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{
     CompositionBackdropBrush, CompositionEffectBrush, CompositionEffectFactory,
@@ -386,6 +392,110 @@ impl Drop for RoundedBlurBackdrop {
         let _ = self.geom.Close();
         let _ = self.visual.Close();
         let _ = self.target.Close();
+    }
+}
+
+unsafe extern "system" fn taskbar_backdrop_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+/// Hosts the same live Composition blur used by the Dock pill on a standalone click-through
+/// window, so the Start Menu card shares the exact taskbar backdrop material.
+pub struct TaskbarBlurBackdrop {
+    hwnd: HWND,
+    blur: Option<RoundedBlurBackdrop>,
+}
+
+impl TaskbarBlurBackdrop {
+    pub fn new() -> Option<Self> {
+        static CLASS: OnceLock<()> = OnceLock::new();
+        unsafe {
+            CLASS.get_or_init(|| {
+                let Ok(hinstance) = GetModuleHandleW(None) else {
+                    return;
+                };
+                let wc = WNDCLASSEXW {
+                    cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                    lpfnWndProc: Some(taskbar_backdrop_wnd_proc),
+                    hInstance: hinstance.into(),
+                    lpszClassName: windows::core::w!("GlassShellTaskbarBackdrop"),
+                    ..Default::default()
+                };
+                RegisterClassExW(&wc);
+            });
+            let hinstance = GetModuleHandleW(None).ok()?;
+            let hwnd = CreateWindowExW(
+                WS_EX_NOREDIRECTIONBITMAP
+                    | WS_EX_TOOLWINDOW
+                    | WS_EX_NOACTIVATE
+                    | WS_EX_TRANSPARENT
+                    | WS_EX_TOPMOST,
+                windows::core::w!("GlassShellTaskbarBackdrop"),
+                windows::core::w!(""),
+                WS_POPUP,
+                0,
+                0,
+                64,
+                64,
+                HWND::default(),
+                windows::Win32::UI::WindowsAndMessaging::HMENU::default(),
+                hinstance,
+                None,
+            )
+            .ok()?;
+            match RoundedBlurBackdrop::new(hwnd, 26.0) {
+                Ok(blur) => Some(Self {
+                    hwnd,
+                    blur: Some(blur),
+                }),
+                Err(_) => {
+                    let _ = DestroyWindow(hwnd);
+                    None
+                }
+            }
+        }
+    }
+
+    pub fn show_rounded(
+        &mut self,
+        content_hwnd: HWND,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        radius_px: i32,
+    ) {
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        if let Some(ref mut blur) = self.blur {
+            blur.update_pill(0.0, 0.0, w as f32, h as f32, radius_px as f32);
+        }
+        unsafe {
+            let _ = SetWindowPos(
+                self.hwnd,
+                content_hwnd,
+                x,
+                y,
+                w,
+                h,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+        }
+    }
+}
+
+impl Drop for TaskbarBlurBackdrop {
+    fn drop(&mut self) {
+        let _ = self.blur.take();
+        unsafe {
+            let _ = DestroyWindow(self.hwnd);
+        }
     }
 }
 

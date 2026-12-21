@@ -16,7 +16,7 @@ use glass_core::{
 use glass_gfx::{
     force_foreground_window, monitor_from_cursor, show_glass_popover_themed_rtl,
     was_recently_dismissed_outside, ActiveModalGuard, DesignTokens, GfxSurface,
-    GlassBackdropWindow, IconBitmap, PopoverAnchor, PopoverEntry,
+    GlassBackdropWindow, IconBitmap, PopoverAnchor, PopoverEntry, TaskbarBlurBackdrop,
 };
 use glass_win_shell::{
     current_user_account_picture, extract_icon_for_app, get_cached_installed_apps_with_rev,
@@ -264,6 +264,7 @@ struct StartMenuState {
     hwnd: HWND,
     surface: GfxSurface,
     backdrop: Option<GlassBackdropWindow>,
+    taskbar_backdrop: Option<TaskbarBlurBackdrop>,
     tokens: DesignTokens,
     theme: ThemeConfig,
     lang: UiLang,
@@ -2470,8 +2471,18 @@ pub fn show_start_menu_themed(
         let avatar_photo = current_user_account_picture()
             .and_then(|(w, h, bgra)| surface.create_icon_bitmap(w, h, &bgra).ok());
 
-        // Companion DWM blur window clipped to the rounded card rectangle.
-        let backdrop = GlassBackdropWindow::new_with_blur(dark_mode, tokens.effects.blur_enabled);
+        // Companion blur window: same Composition backdrop as the Dock pill on Win11,
+        // falling back to the DWM acrylic blur window when Composition is unavailable.
+        let taskbar_backdrop = if tokens.effects.blur_enabled {
+            TaskbarBlurBackdrop::new()
+        } else {
+            None
+        };
+        let backdrop = if taskbar_backdrop.is_some() {
+            None
+        } else {
+            GlassBackdropWindow::new_with_blur(dark_mode, tokens.effects.blur_enabled)
+        };
         let card_x_px = x_px + (CARD_X * dpi / 96.0).round() as i32;
         let card_y_px = y_px + (CARD_Y * dpi / 96.0).round() as i32;
         let card_w_px = (CARD_W * dpi / 96.0).round() as i32;
@@ -2498,6 +2509,7 @@ pub fn show_start_menu_themed(
             hwnd,
             surface,
             backdrop,
+            taskbar_backdrop,
             tokens,
             theme: theme.clone(),
             lang,
@@ -2544,6 +2556,11 @@ pub fn show_start_menu_themed(
                     st.render();
                     if let Some(ref bd) = st.backdrop {
                         bd.sync_rounded(
+                            hwnd, card_x_px, card_y_px, card_w_px, card_h_px, card_r_px,
+                        );
+                    }
+                    if let Some(ref mut bd) = st.taskbar_backdrop {
+                        bd.show_rounded(
                             hwnd, card_x_px, card_y_px, card_w_px, card_h_px, card_r_px,
                         );
                     }

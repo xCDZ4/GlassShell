@@ -25,7 +25,7 @@ pub use components::{
     measure_apply_bar_rects, ApplyBarLabels, ApplyBarRects, ApplyBarState, ButtonVariant,
     ControlState, GlassSurfaceLevel, StatusTone,
 };
-pub use composition_blur::{shutdown_composition_blur, RoundedBlurBackdrop};
+pub use composition_blur::{shutdown_composition_blur, RoundedBlurBackdrop, TaskbarBlurBackdrop};
 pub use confirm_dialog::{
     compute_confirm_dialog_height, show_macos_confirm_dialog, ConfirmDialogIcon,
     ConfirmDialogOptions,

@@ -25,7 +25,8 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::Win32::UI::Shell::{
-    FOLDERID_AccountPictures, FOLDERID_RoamingAppData, SHGetKnownFolderPath, KF_FLAG_DEFAULT,
+    FOLDERID_AccountPictures, FOLDERID_Public, FOLDERID_RoamingAppData, SHGetKnownFolderPath,
+    KF_FLAG_DEFAULT,
 };
 
 const MAX_ACCOUNT_PICTURE_SIDE: u32 = 256;
@@ -74,19 +75,30 @@ fn current_user_sid_string() -> Option<String> {
     }
 }
 
-fn account_pictures_dir() -> Option<PathBuf> {
-    if let Some(dir) = known_folder_path(&FOLDERID_AccountPictures) {
-        if dir.is_dir() {
-            return Some(dir);
+fn account_picture_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let mut add = |dir: PathBuf| {
+        if dir.is_dir() && !dirs.contains(&dir) {
+            dirs.push(dir);
         }
+    };
+    if let Some(dir) = known_folder_path(&FOLDERID_AccountPictures) {
+        add(dir);
     }
-    let roaming = known_folder_path(&FOLDERID_RoamingAppData)
-        .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))?;
-    let dir = roaming
-        .join("Microsoft")
-        .join("Windows")
-        .join("AccountPictures");
-    dir.is_dir().then_some(dir)
+    if let Some(roaming) = known_folder_path(&FOLDERID_RoamingAppData)
+        .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
+    {
+        add(roaming
+            .join("Microsoft")
+            .join("Windows")
+            .join("AccountPictures"));
+    }
+    if let Some(public) = known_folder_path(&FOLDERID_Public)
+        .or_else(|| std::env::var_os("PUBLIC").map(PathBuf::from))
+    {
+        add(public.join("AccountPictures"));
+    }
+    dirs
 }
 
 fn is_picture_file(path: &Path) -> bool {
@@ -101,9 +113,50 @@ fn is_picture_file(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Picks the account picture file for `sid` in `dir`, preferring `<SID>.<image-ext>` and falling
-/// back to the newest image file. Pure filesystem read (no Windows APIs), unit-tested.
+fn pick_in_sid_folder(dir: &Path) -> Option<PathBuf> {
+    let mut images = Vec::new();
+    for entry in fs::read_dir(dir).ok()?.flatten() {
+        let path = entry.path();
+        if path.is_file() && is_picture_file(&path) {
+            images.push(path);
+        }
+    }
+    const PREFERRED_SUFFIXES: [&str; 6] = [
+        "-image448.",
+        "-image240.",
+        "-image192.",
+        "-image424.",
+        "-image208.",
+        "-image96.",
+    ];
+    for suffix in PREFERRED_SUFFIXES {
+        if let Some(found) = images.iter().find(|path| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.to_ascii_lowercase().contains(suffix))
+                .unwrap_or(false)
+        }) {
+            return Some(found.clone());
+        }
+    }
+    images
+        .into_iter()
+        .max_by_key(|path| fs::metadata(path).and_then(|m| m.modified()).ok())
+}
+
+/// Picks the account picture file for `sid` in `dir`. Windows 10/11 stores the user's picture in
+/// `<dir>\\<SID>\\{GUID}-Image<size>.<ext>` (Public\\AccountPictures); older layouts keep
+/// `<SID>.<ext>` directly or nested. Pure filesystem read (no Windows APIs), unit-tested.
 fn pick_account_picture_file(dir: &Path, sid: &str) -> Option<PathBuf> {
+    if !sid.is_empty() {
+        let sid_dir = dir.join(sid);
+        if sid_dir.is_dir() {
+            if let Some(found) = pick_in_sid_folder(&sid_dir) {
+                return Some(found);
+            }
+        }
+    }
+
     fn walk(
         dir: &Path,
         sid_lower: &str,
@@ -254,9 +307,11 @@ unsafe fn decode_bgra_file(path: &Path, max_source_side: u32) -> Option<(u32, u3
 /// pixels), downscaled to at most 256px on its longest side. Returns `None` when the account
 /// has no picture or the file cannot be decoded (callers fall back to a vector avatar).
 pub fn current_user_account_picture() -> Option<(u32, u32, Vec<u8>)> {
-    let dir = account_pictures_dir()?;
+    let dirs = account_picture_dirs();
     let sid = current_user_sid_string().unwrap_or_default();
-    let file = pick_account_picture_file(&dir, &sid)?;
+    let file = dirs
+        .iter()
+        .find_map(|dir| pick_account_picture_file(dir, &sid))?;
     let (w, h, bgra) = unsafe { decode_bgra_file(&file, MAX_SOURCE_SIDE)? };
     if w > MAX_ACCOUNT_PICTURE_SIDE || h > MAX_ACCOUNT_PICTURE_SIDE {
         let (dw, dh, out) = downscale_bgra(w, h, &bgra, MAX_ACCOUNT_PICTURE_SIDE);
@@ -297,6 +352,26 @@ mod tests {
         let picked = pick_account_picture_file(&dir, "S-1-5-21-42").unwrap();
         assert_eq!(picked.file_name().unwrap(), "s-1-5-21-42.jpg");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn picks_preferred_image_in_public_sid_folder_across_dirs() {
+        let roaming = temp_dir("roaming-empty");
+        let public = temp_dir("public");
+        let sid = "S-1-5-21-42";
+        let sid_dir = public.join(sid);
+        fs::create_dir_all(&sid_dir).unwrap();
+        write_pic(&sid_dir.join("{GUID}-Image448.jpg"), b"448");
+        std::thread::sleep(Duration::from_millis(25));
+        write_pic(&sid_dir.join("{GUID}-Image32.jpg"), b"32");
+        let dirs = [roaming.clone(), public.clone()];
+        let picked = dirs
+            .iter()
+            .find_map(|dir| pick_account_picture_file(dir, sid))
+            .unwrap();
+        assert_eq!(picked.file_name().unwrap(), "{GUID}-Image448.jpg");
+        let _ = fs::remove_dir_all(&roaming);
+        let _ = fs::remove_dir_all(&public);
     }
 
     #[test]

@@ -2,8 +2,8 @@ use crate::model::{DockItemKind, DockLayoutMetrics, DockModel};
 use glass_core::{BoundedLruCache, MemoryBudget, PerformanceConfig};
 use glass_gfx::{
     color_with_alpha, draw_calendar_squircle_r, draw_launchpad_squircle_r, draw_search_squircle_r,
-    draw_specular_rim, draw_speech_tooltip_themed, draw_start_squircle_r, DesignTokens, GfxSurface,
-    IconBitmap,
+    draw_speech_tooltip_themed, draw_start_squircle_r, draw_taskbar_glass, DesignTokens,
+    GfxSurface, IconBitmap,
 };
 use glass_win_shell::{ComApartmentGuard, LocalDateTime, WindowSnapshot};
 use std::collections::{HashMap, HashSet};
@@ -360,106 +360,17 @@ impl DockRenderer {
                 radiusX: radius,
                 radiusY: radius,
             };
-
-            // Clean translucent pill without heavy multi-layer outer drop shadows
-            let fill_alpha = if effective_blur {
-                (theme.glass_opacity * 0.20).clamp(0.06, 0.30)
-            } else {
-                (theme.glass_opacity * 0.68).clamp(0.16, 0.74)
-            };
-
-            let (top_color, mid_color, bottom_color) = if theme.dark_mode {
-                (
-                    D2D1_COLOR_F {
-                        r: 0.22,
-                        g: 0.24,
-                        b: 0.31,
-                        a: (fill_alpha * 1.04).min(0.46),
-                    },
-                    D2D1_COLOR_F {
-                        r: 0.11,
-                        g: 0.13,
-                        b: 0.18,
-                        a: (fill_alpha * 0.84).clamp(0.05, 0.40),
-                    },
-                    D2D1_COLOR_F {
-                        r: 0.05,
-                        g: 0.06,
-                        b: 0.10,
-                        a: (fill_alpha * 0.76).clamp(0.04, 0.38),
-                    },
-                )
-            } else {
-                (
-                    D2D1_COLOR_F {
-                        r: 1.0,
-                        g: 1.0,
-                        b: 1.0,
-                        a: (fill_alpha * 1.04).min(0.54),
-                    },
-                    D2D1_COLOR_F {
-                        r: 0.94,
-                        g: 0.95,
-                        b: 0.98,
-                        a: (fill_alpha * 0.84).clamp(0.08, 0.46),
-                    },
-                    D2D1_COLOR_F {
-                        r: 0.88,
-                        g: 0.91,
-                        b: 0.96,
-                        a: (fill_alpha * 0.76).clamp(0.06, 0.42),
-                    },
-                )
-            };
-
-            if let Ok(grad_brush) = surface.get_or_create_vertical_gradient3(
-                top_color,
-                0.38,
-                mid_color,
-                bottom_color,
-                pill_rect.top,
-                pill_rect.bottom,
-            ) {
-                ctx.FillRoundedRectangle(&rounded_pill, &grad_brush);
-            } else {
-                let fill_brush = surface.get_or_create_brush(bottom_color)?;
-                ctx.FillRoundedRectangle(&rounded_pill, &fill_brush);
-            }
-
-            // Inner top liquid-glass convex sheen + 1.0 DIP vertical-gradient specular rim
-            let sheen_bot = pill_rect.top + metrics.pill_height * 0.42;
-            if let Ok(sheen_b) = surface.get_or_create_vertical_gradient(
-                D2D1_COLOR_F {
-                    r: 1.0,
-                    g: 1.0,
-                    b: 1.0,
-                    a: if theme.dark_mode { 0.065 } else { 0.14 },
-                },
-                D2D1_COLOR_F {
-                    r: 1.0,
-                    g: 1.0,
-                    b: 1.0,
-                    a: 0.0,
-                },
-                pill_rect.top + 1.0,
-                sheen_bot,
-            ) {
-                ctx.FillRoundedRectangle(
-                    &D2D1_ROUNDED_RECT {
-                        rect: D2D_RECT_F {
-                            left: pill_rect.left + 1.5,
-                            top: pill_rect.top + 1.0,
-                            right: pill_rect.right - 1.5,
-                            bottom: sheen_bot,
-                        },
-                        radiusX: (radius - 1.0).max(2.0),
-                        radiusY: (radius - 1.0).max(2.0),
-                    },
-                    &sheen_b,
-                );
-            }
+            draw_taskbar_glass(
+                surface,
+                pill_rect,
+                radius,
+                &tokens,
+                theme.glass_opacity,
+                effective_blur,
+                theme.dark_mode,
+                1.0,
+            )?;
             let rim_brush = surface.get_or_create_brush(tokens.border)?;
-            draw_specular_rim(surface, pill_rect, radius, &tokens, 1.0);
 
             // 2. Separators, Icons & Running Dots
             let sep_brush = surface.get_or_create_brush(tokens.divider)?;

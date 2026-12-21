@@ -3,7 +3,7 @@
 //! FRONTEND CONTRACT: this module only reads [`RenderFrame`] and paints it. It must not mutate
 //! state, query the OS/filesystem, or invent geometry — all rectangles arrive pre-computed in
 //! window DIPs. Visual material follows GlassShell's Liquid Glass tokens (same language as the
-//! Dock): `draw_glass_surface` + `draw_specular_rim` + `tokens` colors for dark/light/accent.
+//! Dock): `draw_taskbar_glass` (same material as the Dock) + `draw_specular_rim` + `tokens` colors for dark/light/accent.
 //! Geometry, hierarchy and sizes replicate `referencias/windows_11_start11_menu_replica.html`
 //! 1:1; colors stay token-derived so dark/light/accent/high-contrast all work.
 
@@ -13,9 +13,9 @@ mod icons;
 use crate::model::{PowerAction, Rect};
 use crate::view::*;
 use glass_gfx::{
-    color_with_alpha, draw_glass_surface, draw_specular_rim, draw_vec_chevron_left,
-    draw_vec_chevron_right, draw_vec_moon, draw_vec_power, draw_vec_restart_arrow, draw_vec_search,
-    FontWeight, GfxSurface, GlassSurfaceLevel, TextAlign,
+    color_with_alpha, draw_glass_surface, draw_specular_rim, draw_taskbar_glass,
+    draw_vec_chevron_left, draw_vec_chevron_right, draw_vec_moon, draw_vec_power,
+    draw_vec_restart_arrow, draw_vec_search, FontWeight, GfxSurface, GlassSurfaceLevel, TextAlign,
 };
 use windows::core::Result;
 use windows::Foundation::Numerics::Matrix3x2;
@@ -1266,26 +1266,18 @@ unsafe fn draw_all(surface: &GfxSurface, f: &RenderFrame<'_>, alpha: f32) {
     let muted_c = color_with_alpha(tokens.muted, 0.85 * alpha);
 
     unsafe {
-        // ---- Card (Liquid Glass like the Dock)
-        draw_glass_surface(
+        // ---- Card (same taskbar glass material as the Dock)
+        let _ = draw_taskbar_glass(
             surface,
             d2d(f.card),
             f.card_radius,
-            GlassSurfaceLevel::Floating,
             tokens,
+            f.glass_opacity,
+            f.effective_blur,
+            tokens.dark,
             alpha,
         );
-        // Right column tint + divider (`.right-column` background wash).
-        fill_rr(
-            surface,
-            f.right_col.inset(1.0, 1.0),
-            f.card_radius - 1.0,
-            if tokens.dark {
-                rgb(0.07, 0.055, 0.085, 0.16 * alpha)
-            } else {
-                rgb(0.0, 0.0, 0.0, 0.04 * alpha)
-            },
-        );
+        // Right column divider only (tint removed; card glass covers the wash).
         let div_w = (96.0 / f.dpi.max(48.0)).clamp(0.7, 1.5);
         let div = Rect::xywh(
             f.divider_x - div_w * 0.5,
@@ -1299,7 +1291,6 @@ unsafe fn draw_all(surface: &GfxSurface, f: &RenderFrame<'_>, alpha: f32) {
             0.0,
             color_with_alpha(tokens.divider, 0.7 * alpha),
         );
-        draw_specular_rim(surface, d2d(f.card), f.card_radius, tokens, alpha);
 
         // ---- Search pill (40px, radius 20)
         fill_rr(

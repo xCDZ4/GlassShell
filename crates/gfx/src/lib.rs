@@ -21,7 +21,7 @@ pub use components::{
     draw_loading_state, draw_mini_badge, draw_progress_indicator, draw_search_field,
     draw_section_header, draw_segmented_control, draw_segmented_control_animated,
     draw_settings_card, draw_settings_row, draw_settings_section, draw_slider,
-    draw_status_indicator, draw_toast_pill, draw_toggle, draw_tooltip_bubble,
+    draw_status_indicator, draw_taskbar_glass, draw_toast_pill, draw_toggle, draw_tooltip_bubble,
     measure_apply_bar_rects, ApplyBarLabels, ApplyBarRects, ApplyBarState, ButtonVariant,
     ControlState, GlassSurfaceLevel, StatusTone,
 };

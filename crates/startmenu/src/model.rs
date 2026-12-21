@@ -216,7 +216,6 @@ pub struct LayoutInput {
 pub struct StartMenuLayout {
     pub card: Rect,
     pub left_col: Rect,
-    pub right_col: Rect,
     pub divider_x: f32,
     pub search: Rect,
     pub heading: Rect,
@@ -528,7 +527,6 @@ pub fn compute_layout(inp: &LayoutInput) -> StartMenuLayout {
     StartMenuLayout {
         card,
         left_col,
-        right_col,
         divider_x,
         search,
         heading,

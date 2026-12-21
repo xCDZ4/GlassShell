@@ -409,6 +409,138 @@ pub fn draw_glass_surface(
     draw_specular_rim(surface, rect, r, tokens, a);
 }
 
+/// Draws the shared taskbar/Dock glass material: translucent 3-stop vertical gradient,
+/// subtle top sheen and specular rim. Used by the Dock pill and the Start Menu card so both
+/// surfaces stay visually identical.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_taskbar_glass(
+    surface: &GfxSurface,
+    rect: D2D_RECT_F,
+    radius: f32,
+    tokens: &DesignTokens,
+    glass_opacity: f32,
+    effective_blur: bool,
+    dark_mode: bool,
+    alpha: f32,
+) -> windows::core::Result<()> {
+    let alpha = alpha.clamp(0.0, 1.0);
+    if alpha <= 0.0 {
+        return Ok(());
+    }
+    let scaled = |c: D2D1_COLOR_F| D2D1_COLOR_F {
+        r: c.r,
+        g: c.g,
+        b: c.b,
+        a: c.a * alpha,
+    };
+    let fill_alpha = if effective_blur {
+        (glass_opacity * 0.20).clamp(0.06, 0.30)
+    } else {
+        (glass_opacity * 0.68).clamp(0.16, 0.74)
+    };
+    let (top_color, mid_color, bottom_color) = if dark_mode {
+        (
+            D2D1_COLOR_F {
+                r: 0.22,
+                g: 0.24,
+                b: 0.31,
+                a: (fill_alpha * 1.04).min(0.46),
+            },
+            D2D1_COLOR_F {
+                r: 0.11,
+                g: 0.13,
+                b: 0.18,
+                a: (fill_alpha * 0.84).clamp(0.05, 0.40),
+            },
+            D2D1_COLOR_F {
+                r: 0.05,
+                g: 0.06,
+                b: 0.10,
+                a: (fill_alpha * 0.76).clamp(0.04, 0.38),
+            },
+        )
+    } else {
+        (
+            D2D1_COLOR_F {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: (fill_alpha * 1.04).min(0.54),
+            },
+            D2D1_COLOR_F {
+                r: 0.94,
+                g: 0.95,
+                b: 0.98,
+                a: (fill_alpha * 0.84).clamp(0.08, 0.46),
+            },
+            D2D1_COLOR_F {
+                r: 0.88,
+                g: 0.91,
+                b: 0.96,
+                a: (fill_alpha * 0.76).clamp(0.06, 0.42),
+            },
+        )
+    };
+    let top_color = scaled(top_color);
+    let mid_color = scaled(mid_color);
+    let bottom_color = scaled(bottom_color);
+    let rounded_pill = D2D1_ROUNDED_RECT {
+        rect,
+        radiusX: radius,
+        radiusY: radius,
+    };
+    let sheen_bot = rect.top + (rect.bottom - rect.top) * 0.42;
+    unsafe {
+        let ctx = &surface.d2d_ctx;
+        if let Ok(grad_brush) = surface.get_or_create_vertical_gradient3(
+            top_color,
+            0.38,
+            mid_color,
+            bottom_color,
+            rect.top,
+            rect.bottom,
+        ) {
+            ctx.FillRoundedRectangle(&rounded_pill, &grad_brush);
+        } else {
+            let fill_brush = surface.get_or_create_brush(bottom_color)?;
+            ctx.FillRoundedRectangle(&rounded_pill, &fill_brush);
+        }
+        if let Ok(sheen_b) = surface.get_or_create_vertical_gradient(
+            scaled(D2D1_COLOR_F {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: if dark_mode { 0.065 } else { 0.14 },
+            }),
+            D2D1_COLOR_F {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: 0.0,
+            },
+            rect.top + 1.0,
+            sheen_bot,
+        ) {
+            ctx.FillRoundedRectangle(
+                &D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: rect.left + 1.5,
+                        top: rect.top + 1.0,
+                        right: rect.right - 1.5,
+                        bottom: sheen_bot,
+                    },
+                    radiusX: (radius - 1.0).max(2.0),
+                    radiusY: (radius - 1.0).max(2.0),
+                },
+                &sheen_b,
+            );
+        }
+        surface.get_or_create_brush(tokens.border)?;
+        draw_specular_rim(surface, rect, radius, tokens, alpha);
+    }
+    Ok(())
+}
+
 /// Draws an indented translucent hairline divider inside an Inset Grouped List container.
 pub fn draw_inset_row_divider(
     surface: &GfxSurface,

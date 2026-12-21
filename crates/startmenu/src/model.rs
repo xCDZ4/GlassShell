@@ -272,7 +272,8 @@ pub fn compute_layout(inp: &LayoutInput) -> StartMenuLayout {
 
     let search = Rect::xywh(content_x, CARD_Y + 26.0, content_w, SEARCH_H);
     let grid_inner_w = content_w - SCROLLBAR_RESERVE;
-    let all_apps_right = content_x + grid_inner_w;
+    let grid_tiles_w = (grid_inner_w - TAB_BODY_PAD_X * 2.0).max(0.0);
+    let all_apps_right = content_x + TAB_BODY_PAD_X + grid_tiles_w;
     let all_apps_w = all_apps_button_width(inp.all_apps_label_chars);
     let all_apps_btn = Rect::xywh(
         all_apps_right - all_apps_w,
@@ -287,7 +288,8 @@ pub fn compute_layout(inp: &LayoutInput) -> StartMenuLayout {
     let scroll_y = inp.scroll_y.max(0.0);
     let content_top = scroll_top - scroll_y;
 
-    let tile_w = (grid_inner_w - GRID_GAP_X * (GRID_COLS as f32 - 1.0)) / GRID_COLS as f32;
+    let tile_w = (grid_inner_w - TAB_BODY_PAD_X * 2.0 - GRID_GAP_X * (GRID_COLS as f32 - 1.0))
+        / GRID_COLS as f32;
 
     // Visible main-grid tiles: every item of the active page (pinned apps) or search results.
     let mut tiles = Vec::new();
@@ -296,7 +298,7 @@ pub fn compute_layout(inp: &LayoutInput) -> StartMenuLayout {
         let col = item_index % GRID_COLS;
         let row = item_index / GRID_COLS;
         grid_rows = grid_rows.max(row + 1);
-        let x = content_x + col as f32 * (tile_w + GRID_GAP_X);
+        let x = content_x + TAB_BODY_PAD_X + col as f32 * (tile_w + GRID_GAP_X);
         let y = content_top + row as f32 * (TILE_H + GRID_GAP_Y);
         let rect = Rect::xywh(x, y, tile_w, TILE_H);
         let mut g = tile_geom(rect);
@@ -793,9 +795,8 @@ mod tests {
         assert!((b.top..=b.bottom).contains(&l.heading.center_y()));
         assert!(b.left > l.heading.right);
         assert!(b.right <= l.card.right);
-        // Right-aligned with the app grid's right edge (scrollbar gutter respected).
-        let grid_right = l.tiles[0].rect.right + 2.0 * GRID_GAP_X + 2.0 * l.tiles[0].rect.width();
-        assert!((b.right - grid_right).abs() < 0.01);
+        // Right-aligned with the inner app grid edge (scrollbar gutter + tab padding respected).
+        assert!((b.right - l.tiles[2].rect.right).abs() < 0.01);
         assert_eq!(l.quick_links.len(), 8);
         assert!(l
             .quick_links
@@ -815,9 +816,25 @@ mod tests {
         assert!(narrow.all_apps_btn.width() < wide.all_apps_btn.width());
         assert!((narrow.all_apps_btn.right - wide.all_apps_btn.right).abs() < 0.01);
         assert!(narrow.heading.right < narrow.all_apps_btn.left);
-        let grid_right =
-            narrow.tiles[0].rect.right + 2.0 * GRID_GAP_X + 2.0 * narrow.tiles[0].rect.width();
-        assert!((narrow.all_apps_btn.right - grid_right).abs() < 0.01);
+        assert!((narrow.all_apps_btn.right - narrow.tiles[2].rect.right).abs() < 0.01);
+    }
+
+    #[test]
+    fn main_grid_columns_align_with_tab_body_columns() {
+        let mut inp = base_input();
+        inp.group_names = vec!["Notes".into()];
+        inp.group_app_counts = vec![6];
+        let l = compute_layout(&inp);
+        for col in 0..GRID_COLS {
+            let main = l.tiles[col].rect;
+            let tab = l.tab_tiles[col].rect;
+            assert!((main.left - tab.left).abs() < 0.01);
+            assert!((main.width() - tab.width()).abs() < 0.01);
+            assert!((main.center_x() - tab.center_x()).abs() < 0.01);
+        }
+        let last_main_right = l.tiles[GRID_COLS - 1].rect.right;
+        let last_tab_right = l.tab_tiles[GRID_COLS - 1].rect.right;
+        assert!((last_main_right - last_tab_right).abs() < 0.01);
     }
 
     #[test]

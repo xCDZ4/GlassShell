@@ -582,10 +582,10 @@ impl StartMenuState {
         let _ = self.prefs.save_atomic();
         self.query.clear();
         self.search_focused = false;
-        self.scroll_y = 0.0;
         self.drag = None;
         self.hover = Hit::None;
         self.pressed = None;
+        self.clamp_scroll_to_view();
         self.schedule_icons();
     }
 
@@ -600,10 +600,10 @@ impl StartMenuState {
             let _ = self.prefs.save_atomic();
             self.query.clear();
             self.search_focused = false;
-            self.scroll_y = 0.0;
             self.drag = None;
             self.hover = Hit::None;
             self.pressed = None;
+            self.clamp_scroll_to_view();
             self.schedule_icons();
         }
     }
@@ -621,12 +621,10 @@ impl StartMenuState {
         }
         self.query.clear();
         self.search_focused = false;
-        self.scroll_y = 0.0;
         self.drag = None;
-        let calc = self.compute_view();
-        self.scroll_y = self.clamp_scroll_y(&calc.layout, self.scroll_y);
         self.hover = Hit::None;
         self.pressed = None;
+        self.clamp_scroll_to_view();
         self.schedule_icons();
     }
 
@@ -642,10 +640,10 @@ impl StartMenuState {
         }
         self.query.clear();
         self.search_focused = false;
-        self.scroll_y = 0.0;
         self.drag = None;
         self.hover = Hit::None;
         self.pressed = None;
+        self.clamp_scroll_to_view();
         self.schedule_icons();
     }
 
@@ -797,6 +795,12 @@ impl StartMenuState {
     fn clamp_scroll_y(&self, layout: &StartMenuLayout, y: f32) -> f32 {
         let max = (layout.scroll_content_h - layout.scroll_viewport.height()).max(0.0);
         y.clamp(0.0, max)
+    }
+
+    /// Keep the user's scroll position after an in-place tab/group edit, clamped to new content.
+    fn clamp_scroll_to_view(&mut self) {
+        let calc = self.compute_view();
+        self.scroll_y = calc.scroll_y;
     }
 
     fn resolve_main_tile_app(&self, item_index: usize, calc: &ViewCalc) -> Option<usize> {
@@ -1035,11 +1039,9 @@ impl StartMenuState {
             let _ = self.prefs.save_atomic();
             self.query.clear();
             self.search_focused = false;
-            self.scroll_y = 0.0;
-            let calc = self.compute_view();
-            self.scroll_y = self.clamp_scroll_y(&calc.layout, self.scroll_y);
             self.hover = Hit::None;
             self.pressed = None;
+            self.clamp_scroll_to_view();
             self.schedule_icons();
         }
     }
@@ -1064,7 +1066,7 @@ impl StartMenuState {
         });
         self.query.clear();
         self.search_focused = false;
-        self.scroll_y = 0.0;
+        self.clamp_scroll_to_view();
         self.caret_visible = true;
         unsafe {
             let _ = SetTimer(self.hwnd, TIMER_CARET_ID, 530, None);

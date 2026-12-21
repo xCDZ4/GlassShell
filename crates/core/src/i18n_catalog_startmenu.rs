@@ -1114,6 +1114,18 @@ pub(crate) const STARTMENU_CATALOG: &[ExtraEntry] = &[
         ],
     ),
     (
+        "sm.delete_page",
+        [
+            "Delete page", "Видалити сторінку", "Удалить страницу", "حذف الصفحة",
+            "Изтриване на страница", "删除页面", "刪除頁面", "Odstranit stránku",
+            "Pagina verwijderen", "Supprimer la page", "Seite löschen", "Διαγραφή σελίδας",
+            "Oldal törlése", "Elimina pagina", "ページを削除", "페이지 삭제",
+            "Usuń stronę", "Remover página", "Eliminar página", "Odstrániť stránku",
+            "Eliminar página", "Ta bort sida", "ลบหน้า", "Sayfayı sil",
+            "Xóa trang",
+        ],
+    ),
+    (
         "sm.max_pages",
         [
             "Maximum 8 pages",

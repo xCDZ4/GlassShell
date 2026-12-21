@@ -69,6 +69,7 @@ const CTX_GROUP_RENAME: usize = 5;
 const CTX_GROUP_DELETE: usize = 6;
 const CTX_GROUP_DELETE_ALL: usize = 7;
 const CTX_ADD_PAGE: usize = 8;
+const CTX_DELETE_PAGE: usize = 9;
 
 type RawIconData = Option<(u32, u32, Vec<u8>)>;
 
@@ -352,43 +353,61 @@ impl StartMenuState {
     }
 
     fn build_group_box_menu(&self) -> ContextMenuRequest {
+        let mut entries = vec![
+            PopoverEntry::Item {
+                id: CTX_ADD_PAGE,
+                label: self.lang.t("sm.add_page").to_string(),
+                danger: false,
+            },
+            PopoverEntry::Item {
+                id: CTX_ADD_GROUP,
+                label: self.lang.t("sm.add_tab_group").to_string(),
+                danger: false,
+            },
+        ];
+        if self.prefs.pages.len() > 1 {
+            entries.push(PopoverEntry::Separator);
+            entries.push(PopoverEntry::Item {
+                id: CTX_DELETE_PAGE,
+                label: self.lang.t("sm.delete_page").to_string(),
+                danger: true,
+            });
+        }
+        entries.push(PopoverEntry::Separator);
+        entries.push(PopoverEntry::Item {
+            id: CTX_GROUP_DELETE_ALL,
+            label: self.lang.t("sm.delete_group").to_string(),
+            danger: true,
+        });
         ContextMenuRequest {
-            entries: vec![
-                PopoverEntry::Item {
-                    id: CTX_ADD_PAGE,
-                    label: self.lang.t("sm.add_page").to_string(),
-                    danger: false,
-                },
-                PopoverEntry::Item {
-                    id: CTX_ADD_GROUP,
-                    label: self.lang.t("sm.add_tab_group").to_string(),
-                    danger: false,
-                },
-                PopoverEntry::Separator,
-                PopoverEntry::Item {
-                    id: CTX_GROUP_DELETE_ALL,
-                    label: self.lang.t("sm.delete_group").to_string(),
-                    danger: true,
-                },
-            ],
+            entries,
             target: ContextTarget::GroupBox,
         }
     }
 
     fn build_page_context_menu(&self) -> ContextMenuRequest {
+        let mut entries = vec![
+            PopoverEntry::Item {
+                id: CTX_ADD_PAGE,
+                label: self.lang.t("sm.add_page").to_string(),
+                danger: false,
+            },
+            PopoverEntry::Item {
+                id: CTX_ADD_GROUP,
+                label: self.lang.t("sm.add_tab_group").to_string(),
+                danger: false,
+            },
+        ];
+        if self.prefs.pages.len() > 1 {
+            entries.push(PopoverEntry::Separator);
+            entries.push(PopoverEntry::Item {
+                id: CTX_DELETE_PAGE,
+                label: self.lang.t("sm.delete_page").to_string(),
+                danger: true,
+            });
+        }
         ContextMenuRequest {
-            entries: vec![
-                PopoverEntry::Item {
-                    id: CTX_ADD_PAGE,
-                    label: self.lang.t("sm.add_page").to_string(),
-                    danger: false,
-                },
-                PopoverEntry::Item {
-                    id: CTX_ADD_GROUP,
-                    label: self.lang.t("sm.add_tab_group").to_string(),
-                    danger: false,
-                },
-            ],
+            entries,
             target: ContextTarget::Grid,
         }
     }
@@ -511,15 +530,32 @@ impl StartMenuState {
             ContextTarget::GroupBox => match id {
                 CTX_ADD_PAGE => self.add_empty_page(),
                 CTX_ADD_GROUP => self.add_clean_group(),
+                CTX_DELETE_PAGE => self.delete_active_page(),
                 CTX_GROUP_DELETE_ALL => self.delete_all_groups(),
                 _ => {}
             },
             ContextTarget::Grid => match id {
                 CTX_ADD_PAGE => self.add_empty_page(),
                 CTX_ADD_GROUP => self.add_clean_group(),
+                CTX_DELETE_PAGE => self.delete_active_page(),
                 _ => {}
             },
         }
+    }
+
+    fn delete_active_page(&mut self) {
+        self.commit_rename();
+        if !self.prefs.remove_active_page() {
+            return;
+        }
+        let _ = self.prefs.save_atomic();
+        self.query.clear();
+        self.search_focused = false;
+        self.scroll_y = 0.0;
+        self.drag = None;
+        self.hover = Hit::None;
+        self.pressed = None;
+        self.schedule_icons();
     }
 
     fn add_empty_page(&mut self) {

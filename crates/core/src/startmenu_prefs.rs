@@ -254,6 +254,18 @@ impl StartMenuPrefs {
         }
     }
 
+    /// Removes the active page and selects the nearest remaining page. Never removes the last page.
+    pub fn remove_active_page(&mut self) -> bool {
+        if self.pages.len() <= 1 {
+            return false;
+        }
+        let idx = self.active_page_index().min(self.pages.len() - 1);
+        self.pages.remove(idx);
+        let next = idx.min(self.pages.len() - 1);
+        self.active_page = self.pages[next].id.clone();
+        true
+    }
+
     fn fresh_page_id(&self) -> String {
         let mut n = self.pages.len() + 1;
         loop {
@@ -902,6 +914,37 @@ mod tests {
         assert_eq!(page.groups.len(), 1);
         assert_eq!(page.groups[0].id, "custom-1");
         assert_eq!(page.pinned.len(), 0);
+    }
+
+    #[test]
+    fn remove_active_page_selects_neighbor_and_keeps_last() {
+        let mut prefs = StartMenuPrefs::default();
+        assert_eq!(prefs.pages.len(), 1);
+        assert!(!prefs.remove_active_page());
+
+        let second = prefs.add_page().expect("second page");
+        let third = prefs.add_page().expect("third page");
+        assert_eq!(prefs.pages.len(), 3);
+        assert_eq!(prefs.active_page, third);
+
+        // Removing the last page selects the new last page.
+        assert!(prefs.remove_active_page());
+        assert_eq!(prefs.pages.len(), 2);
+        assert_eq!(prefs.active_page, second);
+
+        // Removing a middle/earlier page keeps the next one active.
+        let fourth = prefs.add_page().expect("fourth page");
+        prefs.active_page = BASE_START_MENU_PAGE_ID.to_string();
+        assert!(prefs.remove_active_page());
+        assert_eq!(prefs.active_page, second);
+        assert_eq!(prefs.pages.len(), 2);
+        assert!(prefs.pages.iter().all(|p| p.id != BASE_START_MENU_PAGE_ID));
+        prefs.active_page = fourth;
+        assert!(prefs.remove_active_page());
+        assert_eq!(prefs.pages.len(), 1);
+        assert_eq!(prefs.active_page, second);
+        assert!(!prefs.remove_active_page());
+        assert_eq!(prefs.pages.len(), 1);
     }
 
     #[test]

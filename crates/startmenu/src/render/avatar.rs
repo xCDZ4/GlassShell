@@ -1,6 +1,6 @@
 //! Avatar painter for the Start Menu: the user's account photo cover-clipped in a circle
 //! when available, otherwise the generic Windows 11 account icon (neutral token-gray disc
-//! with a light head-and-shoulders silhouette). Chrome (shadow, ring) is token-based.
+//! with a light head-and-shoulders silhouette). Chrome (ring) is token-based.
 
 use windows::core::Result;
 use windows::Foundation::Numerics::Matrix3x2;
@@ -18,7 +18,7 @@ fn rgb(r: f32, g: f32, b: f32, a: f32) -> D2D1_COLOR_F {
 
 /// Paints the generic Windows 11 account icon centered at `(cx, cy)` with radius `r`:
 /// neutral token-gray disc, light head + shoulders silhouette clipped to the circle,
-/// soft shadow and the same 2px chrome ring as the photo avatar.
+/// and the same 2px chrome ring as the photo avatar.
 pub fn draw_avatar(
     surface: &GfxSurface,
     tokens: &DesignTokens,
@@ -33,20 +33,6 @@ pub fn draw_avatar(
     }
     let ctx = &surface.d2d_ctx;
     unsafe {
-        // Soft drop shadow (matches `box-shadow: 0 10px 24px rgba(0,0,0,.45)`).
-        for (dr, sh_a) in [(5.0, 0.16), (3.0, 0.16)] {
-            if let Ok(b) = surface.get_or_create_brush(rgb(0.0, 0.0, 0.0, sh_a * a)) {
-                ctx.FillEllipse(
-                    &D2D1_ELLIPSE {
-                        point: D2D_POINT_2F { x: cx, y: cy + 3.0 },
-                        radiusX: r + dr,
-                        radiusY: r + dr * 0.85,
-                    },
-                    &b,
-                );
-            }
-        }
-
         // Circular clip layer.
         let ellipse = D2D1_ELLIPSE {
             point: D2D_POINT_2F { x: cx, y: cy },
@@ -130,7 +116,7 @@ pub fn draw_avatar(
 }
 
 /// Paints the user's account picture cover-clipped inside the circular avatar
-/// (soft shadow + 2px chrome ring, same chrome as the vector fallback).
+/// (2px chrome ring, same chrome as the vector fallback).
 pub fn draw_avatar_photo(
     surface: &GfxSurface,
     photo: &IconBitmap,
@@ -145,20 +131,6 @@ pub fn draw_avatar_photo(
     }
     let ctx = &surface.d2d_ctx;
     unsafe {
-        // Soft drop shadow (matches `box-shadow: 0 10px 24px rgba(0,0,0,.45)`).
-        for (dr, sh_a) in [(5.0, 0.16), (3.0, 0.16)] {
-            if let Ok(b) = surface.get_or_create_brush(rgb(0.0, 0.0, 0.0, sh_a * a)) {
-                ctx.FillEllipse(
-                    &D2D1_ELLIPSE {
-                        point: D2D_POINT_2F { x: cx, y: cy + 3.0 },
-                        radiusX: r + dr,
-                        radiusY: r + dr * 0.85,
-                    },
-                    &b,
-                );
-            }
-        }
-
         // Circular clip layer.
         let ellipse = D2D1_ELLIPSE {
             point: D2D_POINT_2F { x: cx, y: cy },

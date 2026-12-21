@@ -1059,6 +1059,7 @@ pub fn render_tab_content(
     match st.tab {
         SettingsTab::General => render_general(&mut p, controls, &mut y),
         SettingsTab::Dock => render_dock(&mut p, controls, sliders, &mut y),
+        SettingsTab::StartMenu => render_start_menu(&mut p, controls, sliders, &mut y),
         SettingsTab::Previews => render_previews(&mut p, controls, sliders, &mut y),
         SettingsTab::TopBar => render_topbar(
             &mut p,
@@ -1383,7 +1384,7 @@ fn render_general(p: &mut PageCtx, controls: &mut Vec<HitControl>, y: &mut f32) 
 
     section_heading(p, y, p.lang.t("set.sec_startup_shell"));
     let th = toggle_row_h(p.tokens);
-    let mut start_grp = InsetGroup::begin(p, *y, th * 8.0);
+    let mut start_grp = InsetGroup::begin(p, *y, th * 6.0);
     group_toggle_row(
         &mut start_grp,
         p,
@@ -1437,28 +1438,6 @@ fn render_general(p: &mut PageCtx, controls: &mut Vec<HitControl>, y: &mut f32) 
         p.lang.t("set.launchpad_desc"),
         p.st.config.general.launchpad_enabled,
         ControlAction::ToggleLaunchpad,
-        controls,
-    );
-    group_toggle_row(
-        &mut start_grp,
-        p,
-        y,
-        "general.start_menu_enabled",
-        p.lang.t("set.start_menu_enabled_title"),
-        p.lang.t("set.start_menu_enabled_desc"),
-        p.st.config.general.start_menu_enabled,
-        ControlAction::ToggleStartMenuEnabled,
-        controls,
-    );
-    group_toggle_row(
-        &mut start_grp,
-        p,
-        y,
-        "general.start_menu_win_key",
-        p.lang.t("set.start_menu_win_key_title"),
-        p.lang.t("set.start_menu_win_key_desc"),
-        p.st.config.general.start_menu_win_key,
-        ControlAction::ToggleStartMenuWinKey,
         controls,
     );
     group_toggle_row(
@@ -1969,6 +1948,81 @@ fn render_windows_taskbar_section(p: &mut PageCtx, controls: &mut Vec<HitControl
         )],
         controls,
     );
+}
+
+// ── 2b. Start Menu ───────────────────────────────────────────────────────────────────────────
+
+fn render_start_menu(
+    p: &mut PageCtx,
+    controls: &mut Vec<HitControl>,
+    sliders: &mut Vec<SliderTrack>,
+    y: &mut f32,
+) {
+    let cfg = &p.st.config;
+    let bat = &p.st.battery;
+    let th = toggle_row_h(p.tokens);
+    let sh = slider_row_h(p.tokens);
+
+    section_heading(p, y, p.lang.t("tab.start_menu"));
+    let mut g = InsetGroup::begin(p, *y, th * 3.0 + sh * 2.0);
+    group_toggle_row(
+        &mut g,
+        p,
+        y,
+        "general.start_menu_enabled",
+        p.lang.t("set.start_menu_enabled_title"),
+        p.lang.t("set.start_menu_enabled_desc"),
+        cfg.general.start_menu_enabled,
+        ControlAction::ToggleStartMenuEnabled,
+        controls,
+    );
+    group_toggle_row(
+        &mut g,
+        p,
+        y,
+        "general.start_menu_win_key",
+        p.lang.t("set.start_menu_win_key_title"),
+        p.lang.t("set.start_menu_win_key_desc"),
+        cfg.general.start_menu_win_key,
+        ControlAction::ToggleStartMenuWinKey,
+        controls,
+    );
+    group_slider_row(
+        &mut g,
+        p,
+        y,
+        "start_menu.opacity",
+        p.lang.t("set.start_menu_opacity_title"),
+        p.lang.t("set.start_menu_opacity_desc"),
+        SliderKind::StartMenuOpacity,
+        cfg,
+        bat,
+        sliders,
+    );
+    group_slider_row(
+        &mut g,
+        p,
+        y,
+        "start_menu.corner_radius",
+        p.lang.t("set.start_menu_radius_title"),
+        p.lang.t("set.start_menu_radius_desc"),
+        SliderKind::StartMenuCornerRadius,
+        cfg,
+        bat,
+        sliders,
+    );
+    group_toggle_row(
+        &mut g,
+        p,
+        y,
+        "start_menu.size_locked",
+        p.lang.t("set.start_menu_size_lock_title"),
+        p.lang.t("set.start_menu_size_lock_desc"),
+        cfg.start_menu.size_locked,
+        ControlAction::ToggleStartMenuSizeLocked,
+        controls,
+    );
+    g.end(p, y);
 }
 
 // ── 3. Previews ──────────────────────────────────────────────────────────────────────────────

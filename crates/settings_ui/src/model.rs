@@ -23,6 +23,7 @@ use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 pub enum SettingsTab {
     General,
     Dock,
+    StartMenu,
     Previews,
     TopBar,
     Spaces,
@@ -67,6 +68,7 @@ impl SidebarGroup {
             Self::Workspace => &[
                 SettingsTab::General,
                 SettingsTab::Dock,
+                SettingsTab::StartMenu,
                 SettingsTab::Previews,
                 SettingsTab::TopBar,
                 SettingsTab::Spaces,
@@ -91,6 +93,7 @@ impl SettingsTab {
     pub const ALL: &'static [SettingsTab] = &[
         Self::General,
         Self::Dock,
+        Self::StartMenu,
         Self::Previews,
         Self::TopBar,
         Self::Spaces,
@@ -109,6 +112,7 @@ impl SettingsTab {
         match self {
             Self::General => lang.t("tab.general"),
             Self::Dock => lang.t("tab.dock"),
+            Self::StartMenu => lang.t("tab.start_menu"),
             Self::Previews => lang.t("tab.previews"),
             Self::TopBar => lang.t("tab.topbar"),
             Self::Spaces => lang.t("tab.spaces"),
@@ -128,6 +132,7 @@ impl SettingsTab {
         match self {
             Self::General => lang.t("tab.general_desc"),
             Self::Dock => lang.t("tab.dock_desc"),
+            Self::StartMenu => lang.t("tab.start_menu_desc"),
             Self::Previews => lang.t("tab.previews_desc"),
             Self::TopBar => lang.t("tab.topbar_desc"),
             Self::Spaces => lang.t("spaces.title"),
@@ -174,6 +179,8 @@ pub enum SliderKind {
     PreviewHideDelay,
     TopBarHeight,
     GlassOpacity,
+    StartMenuOpacity,
+    StartMenuCornerRadius,
     RadiusScale,
     DockCornerRadius,
     TextScale,
@@ -202,6 +209,8 @@ impl SliderKind {
             Self::PreviewHideDelay => (60.0, 800.0),
             Self::TopBarHeight => (22.0, 44.0),
             Self::GlassOpacity => (0.15, 0.95),
+            Self::StartMenuOpacity => (0.15, 0.95),
+            Self::StartMenuCornerRadius => (8.0, 32.0),
             Self::RadiusScale => (0.40, 1.50),
             Self::DockCornerRadius => (8.0, 32.0),
             Self::TextScale => (0.85, 1.25),
@@ -230,6 +239,8 @@ impl SliderKind {
             Self::PreviewHideDelay => cfg.dock.preview_hide_delay_ms as f32,
             Self::TopBarHeight => cfg.topbar.height,
             Self::GlassOpacity => cfg.theme.glass_opacity,
+            Self::StartMenuOpacity => cfg.start_menu.opacity,
+            Self::StartMenuCornerRadius => cfg.start_menu.corner_radius,
             Self::RadiusScale => cfg.theme.effective_radius_scale(),
             Self::DockCornerRadius => cfg.dock.corner_radius,
             Self::TextScale => cfg.theme.text_scale,
@@ -273,6 +284,8 @@ impl SliderKind {
             }
             Self::TopBarHeight => cfg.topbar.height = v.round(),
             Self::GlassOpacity => cfg.theme.glass_opacity = (v * 20.0).round() / 20.0,
+            Self::StartMenuOpacity => cfg.start_menu.opacity = (v * 20.0).round() / 20.0,
+            Self::StartMenuCornerRadius => cfg.start_menu.corner_radius = v.round(),
             Self::RadiusScale => {
                 let s = (v * 20.0).round() / 20.0;
                 cfg.theme.radius_scale = s;
@@ -316,6 +329,8 @@ impl SliderKind {
             Self::PreviewHideDelay => format!("{} ms", cfg.dock.preview_hide_delay_ms),
             Self::TopBarHeight => format!("{:.0} px", cfg.topbar.height),
             Self::GlassOpacity => format!("{:.0}%", cfg.theme.glass_opacity * 100.0),
+            Self::StartMenuOpacity => format!("{:.0}%", cfg.start_menu.opacity * 100.0),
+            Self::StartMenuCornerRadius => format!("{:.0} px", cfg.start_menu.corner_radius),
             Self::RadiusScale => format!("{:.0}%", cfg.theme.effective_radius_scale() * 100.0),
             Self::DockCornerRadius => format!("{:.0} px", cfg.dock.corner_radius),
             Self::TextScale => format!("{:.0}%", cfg.theme.text_scale * 100.0),
@@ -381,6 +396,7 @@ pub enum ControlAction {
     ToggleLaunchpad,
     ToggleStartMenuEnabled,
     ToggleStartMenuWinKey,
+    ToggleStartMenuSizeLocked,
     ToggleConfirmDestructive,
     ToggleWidgetsEnabled,
     ToggleWidgetsLocked,
@@ -1043,5 +1059,42 @@ mod tests {
                 assert!(!t.description(lang).trim().is_empty());
             }
         }
+    }
+
+    #[test]
+    fn start_menu_sliders_roundtrip_and_format() {
+        let mut cfg = AppConfig::default();
+        let mut bat = BatteryDetails {
+            present: false,
+            percent: 0,
+            is_charging: false,
+            ac_online: false,
+            battery_saver: false,
+            remaining_secs: None,
+            time_to_full_secs: None,
+            power_rate_mw: None,
+            remaining_capacity_mwh: None,
+            max_capacity_mwh: None,
+            power_mode: PowerMode::Balanced,
+            screen_timeout_dc_min: 0,
+            sleep_timeout_dc_min: 0,
+            battery_saver_threshold: 0,
+        };
+        assert!((SliderKind::StartMenuOpacity.read(&cfg, &bat) - 0.56).abs() < 0.001);
+        assert!((SliderKind::StartMenuCornerRadius.read(&cfg, &bat) - 24.0).abs() < 0.001);
+        SliderKind::StartMenuOpacity.write(&mut cfg, &mut bat, 0.73);
+        assert!((cfg.start_menu.opacity - 0.75).abs() < 0.001);
+        assert_eq!(
+            SliderKind::StartMenuOpacity.format_value(&cfg, &bat, UiLang::En),
+            "75%"
+        );
+        SliderKind::StartMenuCornerRadius.write(&mut cfg, &mut bat, 30.4);
+        assert!((cfg.start_menu.corner_radius - 30.0).abs() < 0.001);
+        assert_eq!(
+            SliderKind::StartMenuCornerRadius.format_value(&cfg, &bat, UiLang::En),
+            "30 px"
+        );
+        assert_eq!(SliderKind::StartMenuOpacity.range(), (0.15, 0.95));
+        assert_eq!(SliderKind::StartMenuCornerRadius.range(), (8.0, 32.0));
     }
 }

@@ -417,6 +417,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub general: GeneralConfig,
     #[serde(default)]
+    pub start_menu: StartMenuConfig,
+    #[serde(default)]
     pub dock: DockConfig,
     #[serde(default)]
     pub topbar: TopBarConfig,
@@ -1353,6 +1355,33 @@ impl ThemeConfig {
     }
 }
 
+/// Dedicated appearance and geometry for GlassShell's custom Start Menu.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StartMenuConfig {
+    #[serde(default = "default_start_menu_opacity")]
+    pub opacity: f32,
+    #[serde(default = "default_start_menu_corner_radius")]
+    pub corner_radius: f32,
+    #[serde(default = "default_start_menu_width")]
+    pub width: f32,
+    #[serde(default = "default_start_menu_height")]
+    pub height: f32,
+    #[serde(default)]
+    pub size_locked: bool,
+}
+
+impl Default for StartMenuConfig {
+    fn default() -> Self {
+        Self {
+            opacity: default_start_menu_opacity(),
+            corner_radius: default_start_menu_corner_radius(),
+            width: default_start_menu_width(),
+            height: default_start_menu_height(),
+            size_locked: false,
+        }
+    }
+}
+
 fn default_schema_version() -> u32 {
     CONFIG_SCHEMA_VERSION
 }
@@ -1415,6 +1444,18 @@ fn default_clock_format() -> String {
 }
 fn default_glass_opacity() -> f32 {
     0.56
+}
+fn default_start_menu_opacity() -> f32 {
+    default_glass_opacity()
+}
+fn default_start_menu_corner_radius() -> f32 {
+    24.0
+}
+fn default_start_menu_width() -> f32 {
+    640.0
+}
+fn default_start_menu_height() -> f32 {
+    590.0
 }
 fn default_border_opacity() -> f32 {
     0.26
@@ -1586,6 +1627,7 @@ impl Default for AppConfig {
         Self {
             schema_version: CONFIG_SCHEMA_VERSION,
             general: GeneralConfig::default(),
+            start_menu: StartMenuConfig::default(),
             dock: DockConfig::default(),
             topbar: TopBarConfig::default(),
             theme: ThemeConfig::default(),
@@ -1607,6 +1649,7 @@ impl Default for AppConfig {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ConfigChangeSet {
     pub general: bool,
+    pub start_menu: bool,
     pub dock: bool,
     pub topbar: bool,
     pub topbar_modules: bool,
@@ -1628,6 +1671,7 @@ pub struct ConfigChangeSet {
 impl ConfigChangeSet {
     pub fn any(&self) -> bool {
         self.general
+            || self.start_menu
             || self.dock
             || self.topbar
             || self.topbar_modules
@@ -1702,6 +1746,7 @@ impl AppConfig {
     pub fn diff(&self, other: &AppConfig) -> ConfigChangeSet {
         ConfigChangeSet {
             general: self.general != other.general,
+            start_menu: self.start_menu != other.start_menu,
             dock: self.dock != other.dock,
             topbar: self.topbar != other.topbar,
             topbar_modules: false,
@@ -1793,6 +1838,30 @@ impl AppConfig {
             0.10,
             0.98,
             default_glass_opacity(),
+        );
+        self.start_menu.opacity = clamp_finite_f32(
+            self.start_menu.opacity,
+            0.10,
+            0.98,
+            default_start_menu_opacity(),
+        );
+        self.start_menu.corner_radius = clamp_finite_f32(
+            self.start_menu.corner_radius,
+            0.0,
+            36.0,
+            default_start_menu_corner_radius(),
+        );
+        self.start_menu.width = clamp_finite_f32(
+            self.start_menu.width,
+            520.0,
+            1400.0,
+            default_start_menu_width(),
+        );
+        self.start_menu.height = clamp_finite_f32(
+            self.start_menu.height,
+            500.0,
+            1000.0,
+            default_start_menu_height(),
         );
         self.theme.border_opacity = clamp_finite_f32(
             self.theme.border_opacity,
@@ -2242,6 +2311,44 @@ clock_centered = true
         assert!(diff_pt.powertools);
         assert!(diff_pt.affects_topbar());
         assert!(!diff_pt.restart_required);
+
+        let mut menu_changed = base.clone();
+        menu_changed.start_menu.opacity = 0.75;
+        let diff_menu = base.diff(&menu_changed);
+        assert!(diff_menu.start_menu);
+        assert!(diff_menu.any());
+        assert!(!diff_menu.affects_dock());
+        assert!(!diff_menu.restart_required);
+    }
+
+    #[test]
+    fn start_menu_defaults_backcompat_and_clamp() {
+        let def = StartMenuConfig::default();
+        assert_eq!(def.opacity, 0.56);
+        assert_eq!(def.corner_radius, 24.0);
+        assert_eq!(def.width, 640.0);
+        assert_eq!(def.height, 590.0);
+        assert!(!def.size_locked);
+
+        let legacy = "schema_version = 3\n[general]\nlanguage = \"auto\"\n";
+        let (parsed, _) = AppConfig::parse_and_migrate(legacy, None).expect("legacy config");
+        assert_eq!(parsed.start_menu, def);
+
+        let hostile = r#"
+schema_version = 3
+[start_menu]
+opacity = nan
+corner_radius = inf
+width = -inf
+height = nan
+size_locked = true
+"#;
+        let (clamped, _) = AppConfig::parse_and_migrate(hostile, None).expect("clamp config");
+        assert_eq!(clamped.start_menu.opacity, def.opacity);
+        assert_eq!(clamped.start_menu.corner_radius, def.corner_radius);
+        assert_eq!(clamped.start_menu.width, def.width);
+        assert_eq!(clamped.start_menu.height, def.height);
+        assert!(clamped.start_menu.size_locked);
     }
 
     #[test]

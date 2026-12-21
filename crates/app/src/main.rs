@@ -1772,7 +1772,12 @@ fn main() {
                                     },
                                 );
                                 dock.set_start_menu_open(true);
-                                let res = show_start_menu_themed(&theme, lang, anchor);
+                                let res = show_start_menu_themed(
+                                    &theme,
+                                    &config.start_menu,
+                                    lang,
+                                    anchor,
+                                );
                                 dock.set_start_menu_open(false);
                                 if res.outcome == StartMenuOutcome::OpenLaunchpad {
                                     push_cmd(ShellCommand::OpenLaunchpad);

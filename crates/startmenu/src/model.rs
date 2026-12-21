@@ -12,7 +12,6 @@ pub const CARD_X: f32 = 16.0;
 pub const CARD_Y: f32 = 46.0;
 pub const CARD_W: f32 = 640.0;
 pub const CARD_H: f32 = 590.0;
-pub const CARD_RADIUS: f32 = 14.0;
 pub const LEFT_COL_W: f32 = 409.6; // 64%
 pub const RIGHT_COL_W: f32 = 230.4; // 36%
 pub const LEFT_PAD_L: f32 = 26.0;

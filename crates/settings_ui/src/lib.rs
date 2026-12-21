@@ -218,6 +218,9 @@ fn draw_sidebar_tab_icon(
         SettingsTab::Dock => {
             let _ = draw_vec_dock_glyph(surface, cx, cy, size, color);
         }
+        SettingsTab::StartMenu => {
+            let _ = draw_vec_control_center(surface, cx, cy, size, color);
+        }
         SettingsTab::Previews => {
             let _ = draw_vec_mirror(surface, cx, cy, size, color);
         }
@@ -2074,6 +2077,10 @@ impl SettingsState {
             }
             ControlAction::ToggleStartMenuWinKey => {
                 self.config.general.start_menu_win_key = !self.config.general.start_menu_win_key;
+                self.on_draft_mutated();
+            }
+            ControlAction::ToggleStartMenuSizeLocked => {
+                self.config.start_menu.size_locked = !self.config.start_menu.size_locked;
                 self.on_draft_mutated();
             }
             ControlAction::ToggleConfirmDestructive => {

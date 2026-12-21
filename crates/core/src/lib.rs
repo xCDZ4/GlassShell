@@ -33,9 +33,9 @@ pub use config::{
     ControlCenterAppTile, ControlCenterConfig, CornerPreset, DockConfig, DockMonitorMode,
     GeneralConfig, LogLevel, MediaConfig, MemoryBudget, MigrationReport,
     NotificationBannerPosition, NotificationConfig, PerformanceConfig, PerformanceProfile,
-    PinnedApp, PowerToolsConfig, PrivacyConfig, SavedWeatherCity, ThemeConfig, ThemeMode,
-    TopBarConfig, TopBarMonitorMode, UiDensity, UpdateChannel, UpdateConfig, WeatherConfig,
-    CONFIG_SCHEMA_VERSION, DEFAULT_CONTROL_CENTER_TILES,
+    PinnedApp, PowerToolsConfig, PrivacyConfig, SavedWeatherCity, StartMenuConfig, ThemeConfig,
+    ThemeMode, TopBarConfig, TopBarMonitorMode, UiDensity, UpdateChannel, UpdateConfig,
+    WeatherConfig, CONFIG_SCHEMA_VERSION, DEFAULT_CONTROL_CENTER_TILES,
 };
 pub use i18n::{format_temperature, weekday_mon0_from_iso, UiLang};
 pub use meta::{

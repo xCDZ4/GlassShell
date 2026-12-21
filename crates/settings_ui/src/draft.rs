@@ -157,6 +157,20 @@ pub fn validate_draft(snap: &SettingsSnapshot) -> Result<(), String> {
     if !cfg.theme.glass_opacity.is_finite() || !(0.10..=1.0).contains(&cfg.theme.glass_opacity) {
         return Err("theme.glass_opacity out of valid range (0.10..=1.0)".into());
     }
+    if !cfg.start_menu.opacity.is_finite() || !(0.10..=0.98).contains(&cfg.start_menu.opacity) {
+        return Err("start_menu.opacity out of valid range (0.10..=0.98)".into());
+    }
+    if !cfg.start_menu.corner_radius.is_finite()
+        || !(0.0..=36.0).contains(&cfg.start_menu.corner_radius)
+    {
+        return Err("start_menu.corner_radius out of valid range (0.0..=36.0)".into());
+    }
+    if !cfg.start_menu.width.is_finite() || !(520.0..=1400.0).contains(&cfg.start_menu.width) {
+        return Err("start_menu.width out of valid range (520..=1400)".into());
+    }
+    if !cfg.start_menu.height.is_finite() || !(500.0..=1000.0).contains(&cfg.start_menu.height) {
+        return Err("start_menu.height out of valid range (500..=1000)".into());
+    }
     if !cfg.theme.border_opacity.is_finite() || !(0.0..=1.0).contains(&cfg.theme.border_opacity) {
         return Err("theme.border_opacity out of valid range (0.0..=1.0)".into());
     }
@@ -488,18 +502,39 @@ impl SettingsDraftManager {
             new_c.general.launchpad_enabled,
         );
         push_bool!(
-            SettingsTab::General,
+            SettingsTab::StartMenu,
             "general.start_menu_enabled",
             "set.start_menu_enabled_title",
             old_c.general.start_menu_enabled,
             new_c.general.start_menu_enabled,
         );
         push_bool!(
-            SettingsTab::General,
+            SettingsTab::StartMenu,
             "general.start_menu_win_key",
             "set.start_menu_win_key_title",
             old_c.general.start_menu_win_key,
             new_c.general.start_menu_win_key,
+        );
+        push_slider!(
+            SettingsTab::StartMenu,
+            "start_menu.opacity",
+            "set.start_menu_opacity_title",
+            SliderKind::StartMenuOpacity,
+            old_c.start_menu.opacity != new_c.start_menu.opacity,
+        );
+        push_slider!(
+            SettingsTab::StartMenu,
+            "start_menu.corner_radius",
+            "set.start_menu_radius_title",
+            SliderKind::StartMenuCornerRadius,
+            old_c.start_menu.corner_radius != new_c.start_menu.corner_radius,
+        );
+        push_bool!(
+            SettingsTab::StartMenu,
+            "start_menu.size_locked",
+            "set.start_menu_size_lock_title",
+            old_c.start_menu.size_locked,
+            new_c.start_menu.size_locked,
         );
         push_bool!(
             SettingsTab::General,

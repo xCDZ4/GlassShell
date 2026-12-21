@@ -10,7 +10,7 @@ mod view;
 
 use glass_core::{
     sanitize_start_menu_name, BoundedLruCache, MemoryBudget, PerformanceConfig, Spring,
-    StartMenuGroupApp, StartMenuPrefs, ThemeConfig, UiLang, MAX_START_MENU_GROUPS,
+    StartMenuConfig, StartMenuGroupApp, StartMenuPrefs, ThemeConfig, UiLang, MAX_START_MENU_GROUPS,
     MAX_START_MENU_GROUP_NAME_CHARS, MAX_START_MENU_PAGES,
 };
 use glass_gfx::{
@@ -267,6 +267,8 @@ struct StartMenuState {
     taskbar_backdrop: Option<TaskbarBlurBackdrop>,
     tokens: DesignTokens,
     theme: ThemeConfig,
+    menu_opacity: f32,
+    card_radius: f32,
     lang: UiLang,
     dpi: f32,
     avatar_photo: Option<IconBitmap>,
@@ -1839,8 +1841,8 @@ impl StartMenuState {
             dpi: self.dpi,
             open_t,
             card: l.card,
-            card_radius: CARD_RADIUS,
-            glass_opacity: self.theme.glass_opacity,
+            card_radius: self.card_radius,
+            glass_opacity: self.menu_opacity,
             effective_blur: self.theme.blur_enabled,
             left_col: l.left_col,
             divider_x: l.divider_x,
@@ -2385,6 +2387,7 @@ unsafe extern "system" fn sm_wnd_proc(
 /// Blocks in its own modal message loop until closed/launched, then returns the shell outcome.
 pub fn show_start_menu_themed(
     theme: &ThemeConfig,
+    start_menu: &StartMenuConfig,
     lang: UiLang,
     anchor: Option<StartMenuAnchor>,
 ) -> StartMenuResult {
@@ -2499,7 +2502,7 @@ pub fn show_start_menu_themed(
         let card_y_px = y_px + (CARD_Y * dpi / 96.0).round() as i32;
         let card_w_px = (CARD_W * dpi / 96.0).round() as i32;
         let card_h_px = (CARD_H * dpi / 96.0).round() as i32;
-        let card_r_px = (CARD_RADIUS * dpi / 96.0).round() as i32;
+        let card_r_px = (start_menu.corner_radius.clamp(0.0, 36.0) * dpi / 96.0).round() as i32;
 
         let (apps_rev, initial_apps) = get_cached_installed_apps_with_rev();
         let needs_scan = !is_installed_apps_cache_fresh()
@@ -2524,6 +2527,8 @@ pub fn show_start_menu_themed(
             taskbar_backdrop,
             tokens,
             theme: theme.clone(),
+            menu_opacity: start_menu.opacity.clamp(0.10, 0.98),
+            card_radius: start_menu.corner_radius.clamp(0.0, 36.0),
             lang,
             dpi,
             avatar_photo,
